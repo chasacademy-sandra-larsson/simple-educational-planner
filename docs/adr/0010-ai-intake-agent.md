@@ -25,4 +25,5 @@ Chat är en bra **inmatningsyta** men en dålig **granskningsyta**. Detta ersät
 - `ANTHROPIC_API_KEY` endast server-side; `server/.env.example` skapas (saknas idag).
 - Kostnad per prompt hamnar på produkten — hanterbart i denna skala men ett produktbeslut, inte bara tekniskt.
 - `ServiceAllocationStep`s auto-matchningsheuristik (hårdkodad prefix-matchning, buggig `MAX_POINTS_PER_TEACHER = 600`, döda optimerings-reglage) ersätts i praktiken av agentens `assign_course_teacher`-flöde och ska inte vidareutvecklas.
+- Evals ingår i fasen: eftersom slutmålet är deterministiskt (preflight grönt + korrekt DB) betygsätts agenten programmatiskt mot sluttillståndet, med en simulerad rektor som svarar ur facit och en fabrikationsdetektor som gör "orkestrerare, inte orakel" till ett mätbart krav — detaljer i [UI-CONSOLIDATION-PLAN](../UI-CONSOLIDATION-PLAN.md) Fas 5.
 - Sekvensering: byggs som **Fas 5** i [UI-CONSOLIDATION-PLAN](../UI-CONSOLIDATION-PLAN.md), efter Fas 1–2 (kontrollrummet måste finnas som granskningsyta), parallellt med Fas 3–4 vid behov.
