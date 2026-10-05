@@ -34,20 +34,25 @@
     "author": "",
     "license": "ISC",
     "dependencies": {
+        "@ai-sdk/anthropic": "^4.0.71",
+        "ai": "^7.0.127",
         "bcrypt": "^5.1.1",
         "cors": "^2.8.5",
         "dotenv": "^16.3.1",
         "drizzle-orm": "^0.45.1",
         "express": "^4.18.2",
         "jsonwebtoken": "^9.0.2",
+        "multer": "^2.4.0",
         "postgres": "^3.4.3",
-        "zod": "^3.22.4"
+        "xlsx": "^0.18.5",
+        "zod": "^3.25.76"
     },
     "devDependencies": {
         "@types/bcrypt": "^5.0.2",
         "@types/cors": "^2.8.17",
         "@types/express": "^4.17.21",
         "@types/jsonwebtoken": "^9.0.5",
+        "@types/multer": "^2.3.0",
         "@types/node": "^20.10.5",
         "drizzle-dbml-generator": "^0.10.0",
         "drizzle-kit": "^0.31.8",

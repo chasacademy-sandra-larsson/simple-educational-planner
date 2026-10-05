@@ -30,6 +30,7 @@ import termDatesRoutes from './routes/term-dates';
 import scheduleRoutes from './routes/schedule';
 import scheduleGeneratorRoutes from './routes/schedule-generator';
 import skolverketRoutes from './routes/skolverket';
+import assistantRoutes from './routes/assistant';
 
 // API routes
 // Skolverket proxy first (no auth required, public data)
@@ -43,6 +44,7 @@ app.use('/api', serviceDistributionRoutes);
 app.use('/api', termDatesRoutes);
 app.use('/api', scheduleRoutes);
 app.use('/api', scheduleGeneratorRoutes);
+app.use('/api', assistantRoutes);
 
 // Error handling middleware
 app.use((err: Error, req: Request, res: Response, next: any) => {
