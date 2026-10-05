@@ -37,6 +37,7 @@ Konceptskiss av målbilden: kontrollrums-Artifact (schema i mitten, resurser vä
 | 2 — Resurser som drawers + defaults-exponering | ✅ Klar | `625a258` |
 | 3 — Riv wizarden + slå ihop schema-ytorna | ✅ Klar | `ec880c8` |
 | 4 — Kursplanerings-ytan | ✅ Klar — [skiss](https://claude.ai/code/artifact/e8ab61b7-bf90-48c9-9181-4cb7003d9eff) + byggd yta | `curriculum-workbench` |
+| 5 — Intags-agenten | 🔶 Byggd (route + verktyg + filintag + chatpanel) — e2e-verifiering med riktig nyckel och eval-sviten återstår | `routes/assistant.ts`, `panels/assistant-panel.tsx` |
 | 5 — Intags-agenten (AI-chat) | Ej påbörjad (ADR-0010) |  |
 
 ## Faser

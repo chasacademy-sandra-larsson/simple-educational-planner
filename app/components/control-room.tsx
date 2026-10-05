@@ -16,13 +16,15 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
-import { Zap, RefreshCw, Users, DoorOpen, Settings, Calculator } from 'lucide-react';
+import { Zap, RefreshCw, Users, DoorOpen, Settings, Calculator, Sparkles } from 'lucide-react';
+import { useRouter } from 'next/navigation';
 import TeachersPanel from '@/app/components/panels/teachers-panel';
 import RoomsPanel from '@/app/components/panels/rooms-panel';
 import SettingsPanel from '@/app/components/panels/settings-panel';
+import AssistantPanel from '@/app/components/panels/assistant-panel';
 import WeeklySchedule from '@/app/components/weekly-schedule';
 
-type PanelId = 'teachers' | 'rooms' | 'settings' | 'workload';
+type PanelId = 'teachers' | 'rooms' | 'settings' | 'workload' | 'assistant';
 
 interface ControlRoomProps {
     project: ProjectWithDetails;
@@ -146,13 +148,14 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
     const [error, setError] = useState('');
     const [preflightWarnings, setPreflightWarnings] = useState<PreflightWarning[]>([]);
     const [openPanel, setOpenPanel] = useState<PanelId | null>(null);
+    const router = useRouter();
 
     const classes = useMemo(() => project.classes || [], [project.classes]);
 
     // Djuplänkar: /projects/[id]?panel=teachers|rooms|settings öppnar rätt drawer
     useEffect(() => {
         const panel = new URLSearchParams(window.location.search).get('panel');
-        if (panel === 'teachers' || panel === 'rooms' || panel === 'settings' || panel === 'workload') {
+        if (panel === 'teachers' || panel === 'rooms' || panel === 'settings' || panel === 'workload' || panel === 'assistant') {
             setOpenPanel(panel);
         }
     }, []);
@@ -168,6 +171,12 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
         setAcademicYears(yearsData.academicYears);
         return { schedulesData, yearsData };
     }, [project.id]);
+
+    // Agenten skriver grunddata — ladda om både server-props och schemalistan
+    const handleAssistantDataChanged = useCallback(() => {
+        router.refresh();
+        loadSchedules().catch(() => undefined);
+    }, [router, loadSchedules]);
 
     useEffect(() => {
         let cancelled = false;
@@ -477,6 +486,13 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
                         </div>
                         <div className="p-1.5 space-y-0.5">
                             <button
+                                onClick={() => setOpenPanel('assistant')}
+                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm text-foreground hover:bg-muted transition-colors"
+                            >
+                                <Sparkles className="w-4 h-4 text-muted-foreground" />
+                                AI-assistent (intag)
+                            </button>
+                            <button
                                 onClick={() => setOpenPanel('teachers')}
                                 className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm text-foreground hover:bg-muted transition-colors"
                             >
@@ -632,6 +648,20 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
             </div>
 
             {/* ---- Resurs-drawers (Fas 2, ADR-0009) ---- */}
+            <Sheet open={openPanel === 'assistant'} onOpenChange={(open) => !open && setOpenPanel(null)}>
+                <SheetContent side="right" className="w-full sm:max-w-xl flex flex-col">
+                    <SheetHeader>
+                        <SheetTitle>AI-assistent</SheetTitle>
+                        <SheetDescription>
+                            Mata in data via chatt och filer — granska resultatet i kontrollrummet.
+                        </SheetDescription>
+                    </SheetHeader>
+                    <div className="flex-1 min-h-0 px-4 pb-4">
+                        <AssistantPanel projectId={project.id} onDataChanged={handleAssistantDataChanged} />
+                    </div>
+                </SheetContent>
+            </Sheet>
+
             <Sheet open={openPanel === 'teachers'} onOpenChange={(open) => !open && setOpenPanel(null)}>
                 <SheetContent side="right" className="w-full sm:max-w-3xl overflow-y-auto">
                     <SheetHeader>
