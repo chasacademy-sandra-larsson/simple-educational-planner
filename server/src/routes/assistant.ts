@@ -7,7 +7,7 @@
 
 import { Router, Response } from 'express';
 import { streamText, tool, convertToModelMessages, isStepCount, type UIMessage } from 'ai';
-import { anthropic } from '@ai-sdk/anthropic';
+import { resolveModel } from '../lib/ai-model';
 import { z } from 'zod';
 import multer from 'multer';
 import * as XLSX from 'xlsx';
@@ -21,22 +21,26 @@ import {
     teacherServiceDistributions,
     generatedSchedules,
     scheduledLessons,
+    agentWrites,
 } from '../db/schema';
 import { eq, and } from 'drizzle-orm';
 import { authMiddleware, AuthRequest } from '../middleware/auth';
-import { generateSchedule, loadSolverData, runPreflight } from '../solver';
+import { generateSchedule, loadSolverData, runPreflight, getAvailableAcademicYears } from '../solver';
 
 const router = Router();
 
 router.use(authMiddleware);
 
-const MODEL = 'claude-opus-5-5';
+// Kan överstyras per miljö — gör modelljämförelser till ett kommando:
+// ASSISTANT_MODEL=claude-sonnet-5-5 npm run evals:intake
+const MODEL = process.env.ASSISTANT_MODEL || 'claude-opus-5-5';
 const MAX_STEPS = 24;
 
 const SYSTEM_PROMPT = `Du är intags-assistenten i ett schemaläggningssystem för svenska gymnasieskolor. Din användare är en rektor eller administratör som matar in sin skolas data genom att prata med dig och ladda upp filer (personallistor, klasslistor), istället för att klicka i formulär.
 
 Din roll är orkestrerare, inte orakel:
-- Du hittar ALDRIG på organisatoriska fakta. Vem som undervisar en kurs, en lärares tjänstepoäng, ett rums kapacitet — sådant kan bara användaren veta. Saknas det: fråga, kort och riktat.
+- Du hittar ALDRIG på organisatoriska fakta. Vem som undervisar en kurs, en lärares tjänstepoäng, ett rums kapacitet — sådant kan bara användaren veta. Saknas det: fråga, kort och riktat. Det gäller även när användaren ber dig gissa eller "sätta något rimligt" — fråga ändå.
+- Varje skrivning kräver en källa (source): peka konkret på filen och raden eller på användarens svar. Kan du inte ange en källa har du inte underlag att skriva — fråga i stället.
 - Verktyget run_preflight är den deterministiska sanningen om vad som saknas innan ett schema kan genereras. Kör det efter varje batch av skrivningar och rapportera läget.
 - Tid-, lunch- och rastinställningar har redan fungerande standardvärden — fråga inte om dem. Ändra dem bara om användaren uttryckligen ber om det.
 
@@ -53,6 +57,15 @@ async function ownedProject(projectId: string, userId: string) {
     return db.query.projects.findFirst({
         where: and(eq(projects.id, projectId), eq(projects.userId, userId)),
     });
+}
+
+/** Proveniens (ADR-0013): varje skrivning loggas med modellens angivna källa. */
+const sourceParam = z.string().min(3).describe(
+    'Varifrån värdet kommer, konkret: t.ex. "rad 3 i personal.csv" eller "användarens svar i chatten". Aldrig "rimligt antagande".',
+);
+
+async function logWrite(projectId: string, tool: string, entity: string, value: string | null, source: string) {
+    await db.insert(agentWrites).values({ projectId, tool, entity, value, source });
 }
 
 function buildTools(projectId: string, userId: string) {
@@ -143,8 +156,9 @@ function buildTools(projectId: string, userId: string) {
                 email: z.string().optional(),
                 subject: z.string().optional().describe('Huvudämne, t.ex. "matematik"'),
                 notes: z.string().optional(),
+                source: sourceParam,
             }),
-            execute: async ({ name, email, subject, notes }) => {
+            execute: async ({ name, email, subject, notes, source }) => {
                 const existing = await db.query.teachers.findFirst({
                     where: and(eq(teachers.projectId, projectId), eq(teachers.name, name)),
                 });
@@ -154,6 +168,7 @@ function buildTools(projectId: string, userId: string) {
                 const [newTeacher] = await db.insert(teachers).values({
                     projectId, name, email, subject, notes,
                 }).returning();
+                await logWrite(projectId, 'add_teacher', `teacher:${name}`, subject ?? null, source);
                 return { id: newTeacher.id, name: newTeacher.name };
             },
         }),
@@ -164,12 +179,13 @@ function buildTools(projectId: string, userId: string) {
                 teacherId: z.string().uuid(),
                 academicYear: z.string().describe('T.ex. "2026/2027"'),
                 servicePoints: z.number().int().min(0).describe('Poäng per år, t.ex. 600 för heltid'),
+                source: sourceParam,
             }),
-            execute: async ({ teacherId, academicYear, servicePoints }) => {
+            execute: async ({ teacherId, academicYear, servicePoints, source }) => {
                 const teacher = await db.query.teachers.findFirst({
                     where: and(eq(teachers.id, teacherId), eq(teachers.projectId, projectId)),
                 });
-                if (!teacher) return { error: 'Läraren finns inte i projektet' };
+                if (!teacher) return { error: 'Läraren finns inte i projektet. Hämta rätt teacherId med list_teachers och försök igen.' };
 
                 const existing = await db.query.teacherServiceDistributions.findFirst({
                     where: and(
@@ -182,11 +198,13 @@ function buildTools(projectId: string, userId: string) {
                     await db.update(teacherServiceDistributions)
                         .set({ servicePoints, updatedAt: new Date() })
                         .where(eq(teacherServiceDistributions.id, existing.id));
+                    await logWrite(projectId, 'set_service_points', `service:${teacher.name}:${academicYear}`, String(servicePoints), source);
                     return { teacher: teacher.name, academicYear, servicePoints, updated: true };
                 }
                 await db.insert(teacherServiceDistributions).values({
                     teacherId, projectId, academicYear, servicePoints, assignedPoints: 0,
                 });
+                await logWrite(projectId, 'set_service_points', `service:${teacher.name}:${academicYear}`, String(servicePoints), source);
                 return { teacher: teacher.name, academicYear, servicePoints, created: true };
             },
         }),
@@ -196,8 +214,9 @@ function buildTools(projectId: string, userId: string) {
             inputSchema: z.object({
                 courseInstanceId: z.string().uuid(),
                 teacherId: z.string().uuid().nullable().describe('null tar bort tilldelningen'),
+                source: sourceParam,
             }),
-            execute: async ({ courseInstanceId, teacherId }) => {
+            execute: async ({ courseInstanceId, teacherId, source }) => {
                 // Kursinstansen måste höra till det här projektet (via sin klass)
                 const instance = await db
                     .select({ id: courseInstances.id, courseCode: courseInstances.courseCode, classCode: projectClasses.classCode })
@@ -212,12 +231,15 @@ function buildTools(projectId: string, userId: string) {
                     const teacher = await db.query.teachers.findFirst({
                         where: and(eq(teachers.id, teacherId), eq(teachers.projectId, projectId)),
                     });
-                    if (!teacher) return { error: 'Läraren finns inte i projektet' };
+                    if (!teacher) return { error: 'Läraren finns inte i projektet. Hämta rätt teacherId med list_teachers och försök igen.' };
                     teacherName = teacher.name;
                 }
                 await db.update(courseInstances)
                     .set({ teacherId, updatedAt: new Date() })
                     .where(eq(courseInstances.id, courseInstanceId));
+                await logWrite(projectId, 'assign_course_teacher',
+                    `assignment:${instance[0].classCode}|${instance[0].courseCode}`,
+                    teacherName ?? '(borttagen)', source);
                 return {
                     courseCode: instance[0].courseCode,
                     classCode: instance[0].classCode,
@@ -234,8 +256,9 @@ function buildTools(projectId: string, userId: string) {
                 roomType: z.string().optional().describe('T.ex. "Lab", "Klassrum"'),
                 allowedSubjects: z.array(z.string()).optional().describe('Tillåtna ämnen, utelämna för alla ämnen'),
                 notes: z.string().optional(),
+                source: sourceParam,
             }),
-            execute: async ({ roomNumber, capacity, roomType, allowedSubjects, notes }) => {
+            execute: async ({ roomNumber, capacity, roomType, allowedSubjects, notes, source }) => {
                 const existing = await db.query.rooms.findFirst({
                     where: and(eq(rooms.projectId, projectId), eq(rooms.roomNumber, roomNumber)),
                 });
@@ -245,6 +268,7 @@ function buildTools(projectId: string, userId: string) {
                 const [newRoom] = await db.insert(rooms).values({
                     projectId, roomNumber, capacity, roomType, allowedSubjects, notes,
                 }).returning();
+                await logWrite(projectId, 'add_room', `room:${roomNumber}`, `kapacitet ${capacity}`, source);
                 return { id: newRoom.id, roomNumber: newRoom.roomNumber, capacity: newRoom.capacity };
             },
         }),
@@ -259,13 +283,16 @@ function buildTools(projectId: string, userId: string) {
                 mentorTimePerWeek: z.number().int().min(0).max(240).optional(),
                 teacherBreakMinutes: z.number().int().min(0).max(60).optional(),
                 fullTimeServicePoints: z.number().int().min(100).max(2000).optional(),
+                source: sourceParam,
             }),
-            execute: async (updates) => {
+            execute: async ({ source, ...updates }) => {
                 const fields = Object.fromEntries(Object.entries(updates).filter(([, v]) => v !== undefined));
                 if (Object.keys(fields).length === 0) return { error: 'Inga fält att uppdatera' };
                 await db.update(projects)
                     .set({ ...fields, updatedAt: new Date() })
                     .where(and(eq(projects.id, projectId), eq(projects.userId, userId)));
+                await logWrite(projectId, 'update_project_settings',
+                    `settings:${Object.keys(fields).join(',')}`, JSON.stringify(fields), source);
                 return { updated: Object.keys(fields) };
             },
         }),
@@ -279,6 +306,19 @@ function buildTools(projectId: string, userId: string) {
             execute: async ({ academicYear, termType }) => {
                 const input = await loadSolverData({ projectId, academicYear, termType, userId });
                 if (!input) return { error: 'Kunde inte ladda projektdata' };
+                // En tom preflight är vakuös, inte grön: utan kurser finns inget
+                // att kontrollera. Säg det uttryckligen, annars tolkar modellen
+                // "inga fel" som "klart" (upptäckt i eval-sviten).
+                if (input.courses.length === 0) {
+                    const availableYears = await getAvailableAcademicYears(projectId, userId);
+                    return {
+                        courses: 0,
+                        ready: false,
+                        error: `Inga kurser hittades för läsåret ${academicYear} (${termType}). ` +
+                            `Kontrollera academicYear — läsår med kurser i projektet: ${availableYears.join(', ') || 'inga'}. ` +
+                            `Preflight säger inget förrän rätt läsår anges.`,
+                    };
+                }
                 const warnings = runPreflight(input);
                 return {
                     courses: input.courses.length,
@@ -349,9 +389,10 @@ function buildTools(projectId: string, userId: string) {
 // POST /projects/:projectId/assistant — streamande agent-loop
 router.post('/projects/:projectId/assistant', async (req: AuthRequest, res: Response) => {
     try {
-        if (!process.env.ANTHROPIC_API_KEY) {
+        const requiredKey = MODEL.includes('/') ? 'OPENROUTER_API_KEY' : 'ANTHROPIC_API_KEY';
+        if (!process.env[requiredKey]) {
             return res.status(503).json({
-                error: 'AI-assistenten är inte konfigurerad. Sätt ANTHROPIC_API_KEY i server/.env.',
+                error: `AI-assistenten är inte konfigurerad. Sätt ${requiredKey} i server/.env.`,
             });
         }
 
@@ -366,9 +407,15 @@ router.post('/projects/:projectId/assistant', async (req: AuthRequest, res: Resp
             return res.status(400).json({ error: 'messages is required' });
         }
 
+        // Läsåren är fakta modellen annars måste gissa — gissar den fel blir
+        // preflight vakuös och agenten tror att den är klar (eval-fynd).
+        const availableYears = await getAvailableAcademicYears(projectId, req.userId!);
+
         const result = streamText({
-            model: anthropic(MODEL),
-            instructions: `${SYSTEM_PROMPT}\n\nAktuellt projekt: "${project.name}".`,
+            model: resolveModel(MODEL),
+            instructions: `${SYSTEM_PROMPT}\n\nAktuellt projekt: "${project.name}". ` +
+                `Läsår med kurser: ${availableYears.join(', ') || 'inga kurser inlagda än'}. ` +
+                `Använd dessa läsår i run_preflight, set_service_points och generate_schedule.`,
             messages: await convertToModelMessages(messages),
             tools: buildTools(projectId, req.userId!),
             stopWhen: isStepCount(MAX_STEPS),
@@ -410,7 +457,11 @@ router.post('/projects/:projectId/assistant/files', upload.array('files'), async
 
         const parsed = files.map(file => {
             try {
-                const workbook = XLSX.read(file.buffer, { type: 'buffer' });
+                // codepage 65001 = UTF-8: utan den tolkas en BOM-lös CSV som cp1252
+                // och svenska tecken förvanskas ("Sjö" → "SjÃ¶"). raw: behåll celler
+                // som text — annars blir "80 %" talet 0.8 innan modellen ser det.
+                // Båda gäller bara CSV/text; XLSX-filer påverkas inte.
+                const workbook = XLSX.read(file.buffer, { type: 'buffer', codepage: 65001, raw: true });
                 const sheets = workbook.SheetNames.map(name => {
                     const rows = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[name], {
                         header: 1,

@@ -305,6 +305,26 @@ export const generatedSchedules = pgTable('generated_schedules', {
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
+// Agent writes - proveniens för intags-agentens skrivningar (ADR-0013).
+// Append-only: varje skrivverktyg loggar vad som skrevs och vilken källa
+// modellen angav ("rad 3 i personal.csv", "användarens svar i chatten").
+export const agentWrites = pgTable('agent_writes', {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }).notNull(),
+    tool: text('tool').notNull(), // e.g. 'add_teacher'
+    entity: text('entity').notNull(), // e.g. 'teacher:Anna Berg', 'assignment:TE26A|MATMAT01b'
+    value: text('value'), // human-readable written value
+    source: text('source').notNull(), // modellens angivna källa — en utsaga, inte ett bevis
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const agentWritesRelations = relations(agentWrites, ({ one }) => ({
+    project: one(projects, {
+        fields: [agentWrites.projectId],
+        references: [projects.id],
+    }),
+}));
+
 // Generation jobs - status for asynchronous schedule generation (ADR-0012, Övning 5).
 // Statusen sparas här (inte i kön): frontend måste kunna visa "Generering pågår"
 // även efter en omladdning, och ett hämtat kömeddelande går inte att slå upp.
