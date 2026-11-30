@@ -32,3 +32,4 @@ venv/
 # Solver runtime artifacts (smoke-test scratch files)
 solver-stdout.json
 solver-stderr.log
+evals/intake/results/*.json
