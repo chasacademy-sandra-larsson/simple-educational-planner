@@ -2,7 +2,7 @@
 
 En webbplattform som gör det enkelt att lägga schema på gymnasiet.
 
-**Innehåll:** [Vad](#vad) · [Varför](#varför) · [Hur det fungerar](#hur-det-fungerar) (C4-diagram, arkitekturbeslut, genereringsflödet) · [AI-intaget](#ai-intaget-mata-in-skolans-data-genom-att-prata) · [Repots delar](#repots-delar) · [Komma igång](#komma-igång) · [Vidare läsning](#vidare-läsning)
+**Innehåll:** [Vad](#vad) · [Varför](#varför) · [Hur det fungerar](#hur-det-fungerar) (C4-diagram, arkitekturbeslut, genereringsflödet) · [AI-intaget — en egenutvecklad agent](#ai-intaget--en-egenutvecklad-agent) · [Komma igång](#komma-igång) · [Vidare läsning](#vidare-läsning)
 
 ## Vad
 
@@ -94,7 +94,20 @@ Frontend ── POST /schedules/generate ──► API ── jobb ──► kö
 
 Lokalt är kön in-process (en FIFO i API-processen) och solvern startas som en Python-barnprocess. Hela kömekaniken ligger bakom en söm i `server/src/solver/job-queue.ts`: jobbmeddelandet bär all indata, precis som ett Service Bus-meddelande ska göra. När solvern bryts ut till en egen container byts bara den modulens insida ut.
 
-### AI-intaget: mata in skolans data genom att prata
+### Repots delar
+
+| Del | Var | Teknik |
+|---|---|---|
+| Frontend | `/` (rot) | Next.js 16, React 19, TypeScript, Tailwind v4, shadcn/ui |
+| API | `/server` | Express 4, Drizzle ORM, JWT-auth |
+| Solver | `/server/src/solver/python` | Python, Google OR-Tools (CP-SAT) |
+| Databas | PostgreSQL | migrationer i `/server/drizzle` |
+| Arkitekturdokumentation | `/docs` | arbetsdokument, C4-diagram, ADR:er |
+| Designdokument för datamodellen | `/server/*.md` | läs innan schemaändringar |
+
+## AI-intaget — en egenutvecklad agent
+
+Datainmatningen drivs av en agent byggd för det här systemet: egen verktygsuppsättning mot domänmodellen, egna skyddslager och en egen eval-svit som mäter den. Det är inte en inbäddad chattbot utan en del av arkitekturen, med samma spårbarhet som resten (ADR-0010, ADR-0013).
 
 **Så ser det ut för användaren.** Schemaläggaren öppnar chattpanelen i kontrollrummet och laddar upp skolans personallista — en Excel- eller CSV-fil, med hur röriga rubriker som helst — eller skriver rakt av: *"Vera Sand tar matten i båda ekonomiklasserna, hon jobbar heltid."* Agenten läser in, lägger upp lärarna i databasen och svarar med vad som fortfarande saknas: *"Klart — 3 lärare inlagda. Vem undervisar Svenska 1 i EK26B? Och vilken tjänstegrad har Leo Borg?"* Användaren svarar, agenten skriver, och när inget saknas föreslår den att generera schemat. Inga formulär, inget klickande igenom hundratals kurser. (Designbeslutet: [ADR-0010](docs/adr/0010-ai-intake-agent.md).)
 
@@ -128,16 +141,6 @@ läs in det användaren gav → titta först (så inga dubbletter skapas) → sk
 
 **Konfiguration:** `ANTHROPIC_API_KEY` i `server/.env` (endast server-side). Modellen kan bytas med `ASSISTANT_MODEL` — ett id med `/` (t.ex. `google/gemini-2.5-flash`) går via OpenRouter och kräver `OPENROUTER_API_KEY`. Leverantören är medvetet inte låst.
 
-### Repots delar
-
-| Del | Var | Teknik |
-|---|---|---|
-| Frontend | `/` (rot) | Next.js 16, React 19, TypeScript, Tailwind v4, shadcn/ui |
-| API | `/server` | Express 4, Drizzle ORM, JWT-auth |
-| Solver | `/server/src/solver/python` | Python, Google OR-Tools (CP-SAT) |
-| Databas | PostgreSQL | migrationer i `/server/drizzle` |
-| Arkitekturdokumentation | `/docs` | arbetsdokument, C4-diagram, ADR:er |
-| Designdokument för datamodellen | `/server/*.md` | läs innan schemaändringar |
 
 ## Komma igång
 
