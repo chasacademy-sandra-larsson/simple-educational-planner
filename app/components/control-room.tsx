@@ -6,6 +6,8 @@ import type {
     Teacher,
     Room,
     GeneratedSchedule,
+    GenerationJob,
+    GenerationJobStatus,
     ScheduledLesson,
     TermType,
     ScheduleStatus,
@@ -16,7 +18,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
-import { Zap, RefreshCw, Users, DoorOpen, Settings, Calculator, Sparkles } from 'lucide-react';
+import { Zap, RefreshCw, Users, DoorOpen, Settings, Calculator, Sparkles, Maximize2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import TeachersPanel from '@/app/components/panels/teachers-panel';
 import RoomsPanel from '@/app/components/panels/rooms-panel';
@@ -46,6 +48,24 @@ const STATUS_BADGE: Record<string, { label: string; className: string }> = {
     superseded: { label: 'Ersatt', className: 'bg-muted text-muted-foreground' },
     failed: { label: 'Misslyckad', className: 'bg-destructive/10 text-destructive' },
 };
+
+// Asynkron generering (ADR-0012): jobbet pollas tills statusen är terminal
+const JOB_POLL_MS = 2500;
+
+function isJobActive(status: GenerationJobStatus): boolean {
+    return status === 'queued' || status === 'running';
+}
+
+function jobFailureMessage(job: GenerationJob): string {
+    switch (job.status) {
+        case 'infeasible':
+            return `Schemat gick inte att lösa med nuvarande grunddata${job.message ? `: ${job.message}` : '.'}`;
+        case 'aborted':
+            return job.message || 'Körningen avbröts. Starta en ny generering.';
+        default:
+            return `Genereringen misslyckades${job.message ? `: ${job.message}` : '.'}`;
+    }
+}
 
 // "HH:MM:SS" | "HH:MM" -> minutes since midnight
 function toMinutes(timeStr: string): number {
@@ -143,11 +163,12 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
     const [scheduleLessons, setScheduleLessons] = useState<ScheduledLesson[]>([]);
     const [loadingLessons, setLoadingLessons] = useState(false);
 
-    const [generating, setGenerating] = useState(false);
+    const [activeJob, setActiveJob] = useState<GenerationJob | null>(null);
     const [activating, setActivating] = useState(false);
     const [error, setError] = useState('');
     const [preflightWarnings, setPreflightWarnings] = useState<PreflightWarning[]>([]);
     const [openPanel, setOpenPanel] = useState<PanelId | null>(null);
+    const [scheduleFullscreen, setScheduleFullscreen] = useState(false);
     const router = useRouter();
 
     const classes = useMemo(() => project.classes || [], [project.classes]);
@@ -247,28 +268,66 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
             setError('Välj läsår');
             return;
         }
-        setGenerating(true);
         setError('');
         setPreflightWarnings([]);
         try {
+            // API:t svarar direkt med ett jobb (202); resultatet hämtas via polling
             const result = await api.scheduleGenerator.generate(project.id, {
                 academicYear: selectedYear,
                 termType: selectedTerm,
                 timeoutSeconds,
             });
             setPreflightWarnings(result.preflight || []);
-            await loadSchedules();
-            if (result.result.success) {
-                await loadScheduleDetails(result.schedule.id);
-            } else {
-                setError(`Schemaläggning misslyckades: ${result.result.message}`);
-            }
+            setActiveJob(result.job);
         } catch (err) {
-            setError(err instanceof ApiError ? err.message : 'Kunde inte generera schema');
-        } finally {
-            setGenerating(false);
+            setError(err instanceof ApiError ? err.message : 'Kunde inte starta genereringen');
         }
     };
+
+    // Vid sidladdning: plocka upp ett jobb som redan är igång, så att
+    // "Generering pågår" överlever en omladdning (Övning 5)
+    useEffect(() => {
+        let cancelled = false;
+        api.scheduleGenerator.getJobs(project.id)
+            .then(jobs => {
+                if (cancelled) return;
+                const running = jobs.find(j => isJobActive(j.status));
+                if (running) setActiveJob(running);
+            })
+            .catch(() => undefined);
+        return () => { cancelled = true; };
+    }, [project.id]);
+
+    // Polla det aktiva jobbet tills det är klart
+    useEffect(() => {
+        if (!activeJob || !isJobActive(activeJob.status)) return;
+        let cancelled = false;
+        let timer: ReturnType<typeof setTimeout>;
+
+        const poll = async () => {
+            try {
+                const job = await api.scheduleGenerator.getJob(project.id, activeJob.id);
+                if (cancelled) return;
+                setActiveJob(job);
+                if (isJobActive(job.status)) {
+                    timer = setTimeout(poll, JOB_POLL_MS);
+                } else if (job.status === 'succeeded') {
+                    await loadSchedules();
+                    if (job.scheduleId && !cancelled) await loadScheduleDetails(job.scheduleId);
+                } else {
+                    setError(jobFailureMessage(job));
+                }
+            } catch {
+                // Tillfälligt fel (t.ex. nätverk) — fortsätt polla
+                if (!cancelled) timer = setTimeout(poll, JOB_POLL_MS);
+            }
+        };
+        timer = setTimeout(poll, JOB_POLL_MS);
+        return () => { cancelled = true; clearTimeout(timer); };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeJob?.id, activeJob?.status, project.id]);
+
+    const generating = activeJob !== null && isJobActive(activeJob.status);
 
     const handleActivate = async () => {
         if (!selectedSchedule) return;
@@ -404,10 +463,20 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
 
                 <Button onClick={handleGenerate} disabled={generating || !selectedYear} className="gap-2">
                     {generating
-                        ? <><RefreshCw className="w-4 h-4 animate-spin" /> Genererar…</>
+                        ? <><RefreshCw className="w-4 h-4 animate-spin" /> {activeJob?.status === 'queued' ? 'Köad…' : 'Genererar…'}</>
                         : <><Zap className="w-4 h-4" /> Generera schema</>}
                 </Button>
             </div>
+
+            {generating && (
+                <div className="p-3 bg-accent border border-border rounded-lg text-sm text-accent-foreground flex items-center gap-2">
+                    <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
+                    <span>
+                        Generering pågår{activeJob?.timeoutSeconds ? ` (upp till ${activeJob.timeoutSeconds} s)` : ''}.
+                        Du kan ladda om sidan utan att körningen tappas.
+                    </span>
+                </div>
+            )}
 
             {error && (
                 <div className="p-3 bg-destructive/10 border border-destructive rounded-lg text-sm text-destructive">
@@ -646,6 +715,83 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
                     )}
                 </div>
             </div>
+
+            {/* ---- Flytande "Visa schema" + helsides-vy ---- */}
+            {selectedSchedule && !scheduleFullscreen && (
+                <Button
+                    onClick={() => setScheduleFullscreen(true)}
+                    className="fixed bottom-4 left-14 z-40 gap-2 shadow-lg"
+                    size="lg"
+                >
+                    <Maximize2 className="w-4 h-4" />
+                    Visa schema
+                </Button>
+            )}
+
+            <Sheet open={scheduleFullscreen} onOpenChange={setScheduleFullscreen}>
+                <SheetContent side="bottom" className="data-[side=bottom]:h-[100dvh] max-h-[100dvh] p-0 flex flex-col gap-0">
+                    <SheetHeader className="px-4 py-3 border-b border-border flex-shrink-0">
+                        <div className="flex flex-wrap items-center gap-3 pr-10">
+                            <SheetTitle className="text-base">
+                                {selectedEntityLabel || 'Schema'}
+                            </SheetTitle>
+                            <SheetDescription className="sr-only">
+                                Veckoschemat i fullskärm.
+                            </SheetDescription>
+                            <div className="inline-flex rounded-lg border border-border overflow-hidden">
+                                {(['class', 'teacher'] as const).map(mode => (
+                                    <button
+                                        key={mode}
+                                        onClick={() => setViewMode(mode)}
+                                        className={`px-3 py-1 text-sm font-medium transition-colors ${
+                                            viewMode === mode ? 'bg-primary text-primary-foreground' : 'bg-card text-muted-foreground hover:bg-muted'
+                                        }`}
+                                    >
+                                        {mode === 'class' ? 'Klass' : 'Lärare'}
+                                    </button>
+                                ))}
+                            </div>
+                            <select
+                                value={selectedEntityId}
+                                onChange={(e) => setSelectedEntityId(e.target.value)}
+                                className="px-3 py-1 border border-border rounded-lg bg-card text-foreground text-sm"
+                            >
+                                {(viewMode === 'class' ? classes : teachers).map(entity => (
+                                    <option key={entity.id} value={entity.id}>
+                                        {'classCode' in entity ? entity.classCode : entity.name}
+                                    </option>
+                                ))}
+                            </select>
+                            <span className="text-sm text-muted-foreground">
+                                {entityLessons.length} lektioner/vecka
+                            </span>
+                            {viewMode === 'class' && (
+                                <span className="text-sm font-medium tabular-nums text-foreground">
+                                    Håltid: <span className={selectedClassGaps.totalMinutes > 0 ? 'text-destructive' : 'text-primary'}>
+                                        {selectedClassGaps.totalMinutes} min
+                                    </span>
+                                </span>
+                            )}
+                            {selectedSchedule && (
+                                <Badge className={`${STATUS_BADGE[selectedSchedule.status]?.className || ''} ml-auto`}>
+                                    {STATUS_BADGE[selectedSchedule.status]?.label || selectedSchedule.status}
+                                </Badge>
+                            )}
+                        </div>
+                    </SheetHeader>
+                    <div className="flex-1 min-h-0 overflow-auto">
+                        {selectedSchedule ? (
+                            <WeeklyGrid
+                                lessons={entityLessons}
+                                gaps={viewMode === 'class' ? selectedClassGaps.gaps : []}
+                                viewMode={viewMode}
+                            />
+                        ) : (
+                            <p className="p-12 text-center text-muted-foreground">Inget schema valt.</p>
+                        )}
+                    </div>
+                </SheetContent>
+            </Sheet>
 
             {/* ---- Resurs-drawers (Fas 2, ADR-0009) ---- */}
             <Sheet open={openPanel === 'assistant'} onOpenChange={(open) => !open && setOpenPanel(null)}>

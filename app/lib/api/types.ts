@@ -295,16 +295,29 @@ export interface GenerateScheduleRequest {
     timeoutSeconds?: number; // Solver time limit: 60 (snabb), 120 (normal), 300 (grundlig)
 }
 
+// Asynkron generering (ADR-0012): statusen sparas i databasen så att
+// "Generering pågår" kan visas även efter en omladdning (Övning 5).
+// aborted = avbruten av systemet (omstart), failed = fel i solvern.
+export type GenerationJobStatus = 'queued' | 'running' | 'succeeded' | 'infeasible' | 'aborted' | 'failed';
+
+export interface GenerationJob {
+    id: string;
+    projectId: string;
+    scheduleId: string | null; // Set when status is 'succeeded'
+    status: GenerationJobStatus;
+    name: string | null;
+    academicYear: string;
+    termType: TermType;
+    specificTerm: string;
+    timeoutSeconds: number | null;
+    message: string | null;
+    queuedAt: string;
+    startedAt: string | null;
+    finishedAt: string | null;
+}
+
 export interface GenerateScheduleResponse {
-    schedule: GeneratedSchedule;
-    result: {
-        success: boolean;
-        status: SolverStatus;
-        message: string;
-        lessonCount: number;
-        solverTimeMs: number;
-        totalConflicts: number;
-    };
+    job: GenerationJob;
     preflight: PreflightWarning[];
 }
 

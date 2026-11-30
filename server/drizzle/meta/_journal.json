@@ -36,6 +36,13 @@
       "when": 1779709912912,
       "tag": "0004_solid_azazel",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796039473988,
+      "tag": "0005_left_khan",
+      "breakpoints": true
     }
   ]
 }

@@ -305,6 +305,39 @@ export const generatedSchedules = pgTable('generated_schedules', {
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
+// Generation jobs - status for asynchronous schedule generation (ADR-0012, Övning 5).
+// Statusen sparas här (inte i kön): frontend måste kunna visa "Generering pågår"
+// även efter en omladdning, och ett hämtat kömeddelande går inte att slå upp.
+export const generationJobs = pgTable('generation_jobs', {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }).notNull(),
+    // Set when the result has been saved (status 'succeeded')
+    scheduleId: uuid('schedule_id').references(() => generatedSchedules.id, { onDelete: 'set null' }),
+    // 'queued' | 'running' | 'succeeded' | 'infeasible' | 'aborted' | 'failed'
+    // aborted = avbruten av systemet (omstart/driftsättning), failed = fel i solvern
+    status: text('status').notNull().default('queued'),
+    name: text('name'), // Requested schedule name (optional)
+    academicYear: text('academic_year').notNull(),
+    termType: text('term_type').notNull(), // 'fall' or 'spring'
+    specificTerm: text('specific_term').notNull(), // term1..term6
+    timeoutSeconds: integer('timeout_seconds'), // Solver time limit
+    message: text('message'), // Human-readable info on infeasible/aborted/failed
+    queuedAt: timestamp('queued_at').defaultNow().notNull(),
+    startedAt: timestamp('started_at'),
+    finishedAt: timestamp('finished_at'),
+});
+
+export const generationJobsRelations = relations(generationJobs, ({ one }) => ({
+    project: one(projects, {
+        fields: [generationJobs.projectId],
+        references: [projects.id],
+    }),
+    schedule: one(generatedSchedules, {
+        fields: [generationJobs.scheduleId],
+        references: [generatedSchedules.id],
+    }),
+}));
+
 // Scheduled lessons - individual lessons in a generated schedule
 export const scheduledLessons = pgTable('scheduled_lessons', {
     id: uuid('id').primaryKey().defaultRandom(),
