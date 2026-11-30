@@ -1,0 +1,25 @@
+flowchart TB
+    user["👤 Schemaläggare<br/>[Person]"]
+
+    subgraph sp["Schemaplanering [Software System]"]
+        frontend["Frontend<br/>[Container: Next.js / React]<br/>Kontrollrummet: schema, resurser, AI-chatt<br/>Azure App Service / Static Web Apps"]
+        api["API<br/>[Container: Express + TypeScript]<br/>Äger all data. Auth (JWT), grunddata,<br/>intags-agent, lägger solverjobb<br/>Azure App Service, ≥ 2 instanser"]
+        bus["Kö<br/>[Container: Azure Service Bus]<br/>jobb-kö + resultat-kö"]
+        solver["Solver<br/>[Container: Python + OR-Tools CP-SAT]<br/>Räknar fram schemat<br/>Azure Container Apps, skalar ut"]
+        db[("Databas<br/>[Container: PostgreSQL]<br/>Projekt, klasser, lärare, salar, scheman<br/>Azure Database for PostgreSQL")]
+    end
+
+    skolverket["Skolverkets API<br/>[Externt system]"]
+    ai["AI-tjänst / LLM<br/>[Externt system]"]
+    skola24["Skola24<br/>[Externt system, PLANERAT]"]
+
+    user -->|"Använder<br/>HTTPS"| frontend
+    frontend -->|"Anropar<br/>HTTPS/JSON"| api
+    api -->|"Läser och skriver<br/>SQL"| db
+    api -->|"Lägger genereringsjobb"| bus
+    bus -->|"Hämtar jobb (peek-lock)"| solver
+    solver -->|"Lägger resultat"| bus
+    bus -->|"Hämtar resultat"| api
+    api -->|"REST/JSON"| skolverket
+    api -->|"HTTPS"| ai
+    api -.->|"Export (planerat)"| skola24
