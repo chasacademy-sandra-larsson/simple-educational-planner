@@ -33,7 +33,7 @@ UI copy is in Swedish — preserve language when editing user-facing strings.
 - `npm run db:reset` — wipe and recreate (`src/db/reset-database.ts`).
 - `npm run erd` / `npm run erd:watch` — regenerate DBML diagram from schema.
 
-There are many one-off `db:*` scripts (column adds, data migrations, verification) — check `server/package.json` before writing a new one. Standalone scripts in `server/scripts/` run via `tsx` (e.g. `npx tsx scripts/seed-27-classes.ts`).
+Check `server/package.json` for the remaining `db:*` utility scripts (view, verify, delete) before writing a new one. `server/scripts/` holds only `seed-27-classes.ts` (run via `npx tsx`). Historical one-off repair scripts were removed 2026-11-30 — recover from git history if ever needed. Note: because columns were historically added via one-off scripts, `drizzle/` migrations are NOT in sync with `schema.ts` — a fresh database must be built with `npm run db:push`, not `db:migrate`.
 
 ### Python solver
 Lives in `server/src/solver/python/`. The backend spawns `python3 scheduler.py` per schedule generation. Install once:
@@ -82,4 +82,4 @@ The frontend never calls `api.skolverket.se` directly — the backend proxy at `
 
 ## Schema/design docs
 
-`/server/*.md` contains design rationale (`ROOMS-DESIGN.md`, `TIME-SETTINGS-DESIGN.md`, `TJANSTEFORDELNING-SCHEMA.md`, `JSONB-VS-NORMALIZED-EXPLANATION.md`, etc.). Read these before changing the DB schema — many decisions are deliberately documented.
+`/server/*.md` contains design rationale: `ROOMS-DESIGN.md`, `TIME-SETTINGS-DESIGN.md`, `TIME-SETTINGS-DESIGN-DECISION.md`, `TJANSTEFORDELNING-SCHEMA.md`, `JSONB-VS-NORMALIZED-EXPLANATION.md`. Read these before changing the DB schema — the decisions are deliberately documented. (Superseded process docs were pruned 2026-11-30; see git history.)
