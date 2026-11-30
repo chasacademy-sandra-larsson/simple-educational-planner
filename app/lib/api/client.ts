@@ -23,6 +23,7 @@ import {
     GeneratedSchedule,
     GenerateScheduleRequest,
     GenerateScheduleResponse,
+    GenerationJob,
     ScheduleWithLessons,
     ScheduleStatus,
     ClassMentor,
@@ -363,6 +364,15 @@ export const scheduleGeneratorApi = {
 
     async getAcademicYears(projectId: string): Promise<{ academicYears: string[] }> {
         return fetchWithAuth<{ academicYears: string[] }>(`/api/projects/${projectId}/schedules/academic-years`);
+    },
+
+    // Asynkron generering: jobbets status pollas tills den är terminal
+    async getJobs(projectId: string): Promise<GenerationJob[]> {
+        return fetchWithAuth<GenerationJob[]>(`/api/projects/${projectId}/generation-jobs`);
+    },
+
+    async getJob(projectId: string, jobId: string): Promise<GenerationJob> {
+        return fetchWithAuth<GenerationJob>(`/api/projects/${projectId}/generation-jobs/${jobId}`);
     },
 };
 

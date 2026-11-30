@@ -7,6 +7,7 @@ import { db } from '../db';
 import {
     projects,
     generatedSchedules,
+    generationJobs,
     scheduledLessons,
     courseInstances,
     projectClasses,
@@ -16,12 +17,12 @@ import {
 import { eq, and, desc, inArray } from 'drizzle-orm';
 import { authMiddleware, AuthRequest } from '../middleware/auth';
 import {
-    generateSchedule,
     loadSolverData,
     getAvailableAcademicYears,
     preflightCheck,
     runPreflight,
 } from '../solver';
+import { enqueueGenerationJob } from '../solver/job-queue';
 
 const router = Router();
 
@@ -93,62 +94,92 @@ router.post('/projects/:id/schedules/generate', async (req: AuthRequest, res: Re
             console.warn(`[Schedule API] Preflight produced ${preflightWarnings.length} warnings (${preflightWarnings.filter(w => w.severity === 'error').length} errors)`);
         }
 
-        // Generate the schedule
+        // Asynkron generering (ADR-0012): skapa ett jobb, lägg det på kön och
+        // svara direkt med jobb-id. Frontend pollar jobbets status.
         if (timeoutSeconds) {
             solverInput.timeLimitSeconds = timeoutSeconds;
         }
-        console.log(`[Schedule API] Starting schedule generation (time limit: ${solverInput.timeLimitSeconds ?? 120}s)...`);
-        const result = await generateSchedule(solverInput);
-        console.log(`[Schedule API] Generation complete: success=${result.success}, status=${result.status}, lessons=${result.lessons.length}`);
 
-        // Create the schedule record
-        const scheduleName = name || `Schema ${academicYear} ${termType === 'fall' ? 'HT' : 'VT'}`;
-        const scheduleStatus = result.success ? 'draft' : 'failed';
-
-        const [newSchedule] = await db.insert(generatedSchedules).values({
+        const [job] = await db.insert(generationJobs).values({
             projectId,
-            name: scheduleName,
+            name: name || null,
             academicYear,
             termType,
-            status: scheduleStatus,
-            solverStatus: result.status,
-            solverTimeMs: result.solverTimeMs,
-            totalConflicts: result.totalConflicts,
+            specificTerm: termToUse,
+            timeoutSeconds: solverInput.timeLimitSeconds ?? 120,
+            status: 'queued',
+            // Samma klocka som startedAt/finishedAt (JS), inte databasens now()
+            queuedAt: new Date(),
         }).returning();
 
-        // Insert scheduled lessons if successful
-        if (result.success && result.lessons.length > 0) {
-            await db.insert(scheduledLessons).values(
-                result.lessons.map(lesson => ({
-                    scheduleId: newSchedule.id,
-                    courseInstanceId: lesson.courseInstanceId,
-                    classId: lesson.classId,
-                    teacherId: lesson.teacherId,
-                    roomId: lesson.roomId,
-                    dayOfWeek: lesson.dayOfWeek,
-                    startTime: lesson.startTime,
-                    endTime: lesson.endTime,
-                    lessonIndex: lesson.lessonIndex,
-                    durationMinutes: lesson.durationMinutes,
-                }))
-            );
-        }
+        enqueueGenerationJob(job.id, solverInput);
+        console.log(`[Schedule API] Generation job ${job.id} queued (time limit: ${solverInput.timeLimitSeconds ?? 120}s)`);
 
-        res.status(201).json({
-            schedule: newSchedule,
-            result: {
-                success: result.success,
-                status: result.status,
-                message: result.message,
-                lessonCount: result.lessons.length,
-                solverTimeMs: result.solverTimeMs,
-                totalConflicts: result.totalConflicts,
-            },
+        res.status(202).json({
+            job,
             preflight: preflightWarnings,
         });
     } catch (error) {
         console.error('Generate schedule error:', error);
-        res.status(500).json({ error: 'Failed to generate schedule' });
+        res.status(500).json({ error: 'Failed to start schedule generation' });
+    }
+});
+
+// GET /projects/:id/generation-jobs - Recent generation jobs for a project
+// Frontend uses this after a reload to find a job that is still queued/running.
+router.get('/projects/:id/generation-jobs', async (req: AuthRequest, res: Response) => {
+    try {
+        const { id: projectId } = req.params;
+
+        // Verify project ownership
+        const [project] = await db.select()
+            .from(projects)
+            .where(and(
+                eq(projects.id, projectId),
+                eq(projects.userId, req.userId!)
+            ))
+            .limit(1);
+
+        if (!project) {
+            return res.status(404).json({ error: 'Project not found' });
+        }
+
+        const jobs = await db.select()
+            .from(generationJobs)
+            .where(eq(generationJobs.projectId, projectId))
+            .orderBy(desc(generationJobs.queuedAt))
+            .limit(10);
+
+        res.json(jobs);
+    } catch (error) {
+        console.error('List generation jobs error:', error);
+        res.status(500).json({ error: 'Failed to list generation jobs' });
+    }
+});
+
+// GET /projects/:id/generation-jobs/:jobId - Status for one generation job
+router.get('/projects/:id/generation-jobs/:jobId', async (req: AuthRequest, res: Response) => {
+    try {
+        const { id: projectId, jobId } = req.params;
+
+        const [row] = await db.select()
+            .from(generationJobs)
+            .innerJoin(projects, eq(generationJobs.projectId, projects.id))
+            .where(and(
+                eq(generationJobs.id, jobId),
+                eq(generationJobs.projectId, projectId),
+                eq(projects.userId, req.userId!)
+            ))
+            .limit(1);
+
+        if (!row) {
+            return res.status(404).json({ error: 'Generation job not found' });
+        }
+
+        res.json(row.generation_jobs);
+    } catch (error) {
+        console.error('Get generation job error:', error);
+        res.status(500).json({ error: 'Failed to get generation job' });
     }
 });
 

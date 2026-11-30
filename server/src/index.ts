@@ -53,9 +53,17 @@ app.use((err: Error, req: Request, res: Response, next: any) => {
 });
 
 // Start server
+import { recoverInterruptedJobs } from './solver/job-queue';
+
 app.listen(port, () => {
     console.log(`⚡️ Server is running on port ${port}`);
     console.log(`🔗 Health check: http://localhost:${port}/health`);
+
+    // Jobb som var queued/running när servern stängdes markeras som aborted,
+    // så att schemaläggaren ser det och kan starta om dem (K5).
+    recoverInterruptedJobs().catch((err) => {
+        console.error('[JobQueue] Failed to recover interrupted jobs:', err);
+    });
 });
 
 export default app;
