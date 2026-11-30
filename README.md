@@ -120,7 +120,7 @@ läs in det användaren gav → titta först (så inga dubbletter skapas) → sk
 → kör preflight → ställ riktade frågor om luckorna → upprepa tills preflight är grön
 ```
 
-**Varför man kan lita på den.** En språkmodell kan hitta på saker. Systemet är därför byggt så att det inte behöver lita på modellen — guardrails i fyra lager:
+**Varför man kan lita på den.** En språkmodell kan hallucinera. Systemet är därför byggt så att det inte behöver lita på modellen — guardrails i fyra lager:
 
 1. **Preflight är domaren, inte modellen.** "Är allt klart?" avgörs av deterministisk kod som räknar på databasen (saknar någon kurs lärare? går schemat ihop?), aldrig av modellens eget omdöme.
 2. **Orkestrerare, inte orakel.** Fakta som bara människan kan veta — vem som undervisar vad, tjänstegrader, salskapacitet — får agenten aldrig gissa, bara fråga efter. Även om användaren säger "sätt något rimligt".
