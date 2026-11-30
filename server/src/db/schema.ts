@@ -28,6 +28,8 @@ export const projects = pgTable('projects', {
     latestLunchTime: time('latest_lunch_time'), // Latest lunch time (e.g., "13:30:00")
     shortestBreakBetweenLessons: integer('shortest_break_between_lessons'), // Shortest break between lessons in minutes (e.g., 5)
     longestBreakBetweenLessons: integer('longest_break_between_lessons'), // Longest break between lessons in minutes (e.g., 15)
+    teacherBreakMinutes: integer('teacher_break_minutes').notNull().default(15), // Minimum break between a teacher's lessons in minutes
+    fullTimeServicePoints: integer('full_time_service_points').notNull().default(600), // Service points that count as 100% tjänst (varies per school: 600 or 700 is typical)
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
@@ -86,8 +88,9 @@ export const courseInstances = pgTable('course_instances', {
     roomId: uuid('room_id').references(() => rooms.id, { onDelete: 'set null' }), // NULL if no room assigned yet
     courseCode: text('course_code').notNull(),
     courseName: text('course_name').notNull(),
+    subject: text('subject'), // Subject from Skolverket (e.g., "fysik", "matematik"). Used for room subject-matching. NULL = not yet populated.
     points: integer('points').notNull(),
-    category: text('category').notNull(), // FOUNDATIONAL_SUBJECTS, PROGRAMME_SPECIFIC_SUBJECTS, ORIENTATION, INDIVIDUAL_CHOICE, GYMNASIEARBETE
+    category: text('category').notNull(), // CourseCategory (src/types): FOUNDATIONAL_SUBJECTS, PROGRAMME_SPECIFIC_SUBJECTS, ORIENTATION, PROGRAMME_SPECIALIZATION, INDIVIDUAL_CHOICE, GYMNASIEARBETE
     year: integer('year').notNull(), // 1, 2, or 3
     terms: jsonb('terms').notNull(), // Array of term IDs: ["term1", "term2", ...]
     lessonDuration: integer('lesson_duration'), // Lesson duration in minutes. NULL = use project's defaultLessonDuration. If set, overrides default for this course.
@@ -301,6 +304,39 @@ export const generatedSchedules = pgTable('generated_schedules', {
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
+
+// Generation jobs - status for asynchronous schedule generation (ADR-0012, Övning 5).
+// Statusen sparas här (inte i kön): frontend måste kunna visa "Generering pågår"
+// även efter en omladdning, och ett hämtat kömeddelande går inte att slå upp.
+export const generationJobs = pgTable('generation_jobs', {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }).notNull(),
+    // Set when the result has been saved (status 'succeeded')
+    scheduleId: uuid('schedule_id').references(() => generatedSchedules.id, { onDelete: 'set null' }),
+    // 'queued' | 'running' | 'succeeded' | 'infeasible' | 'aborted' | 'failed'
+    // aborted = avbruten av systemet (omstart/driftsättning), failed = fel i solvern
+    status: text('status').notNull().default('queued'),
+    name: text('name'), // Requested schedule name (optional)
+    academicYear: text('academic_year').notNull(),
+    termType: text('term_type').notNull(), // 'fall' or 'spring'
+    specificTerm: text('specific_term').notNull(), // term1..term6
+    timeoutSeconds: integer('timeout_seconds'), // Solver time limit
+    message: text('message'), // Human-readable info on infeasible/aborted/failed
+    queuedAt: timestamp('queued_at').defaultNow().notNull(),
+    startedAt: timestamp('started_at'),
+    finishedAt: timestamp('finished_at'),
+});
+
+export const generationJobsRelations = relations(generationJobs, ({ one }) => ({
+    project: one(projects, {
+        fields: [generationJobs.projectId],
+        references: [projects.id],
+    }),
+    schedule: one(generatedSchedules, {
+        fields: [generationJobs.scheduleId],
+        references: [generatedSchedules.id],
+    }),
+}));
 
 // Scheduled lessons - individual lessons in a generated schedule
 export const scheduledLessons = pgTable('scheduled_lessons', {

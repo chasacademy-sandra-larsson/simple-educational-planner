@@ -30,6 +30,7 @@ import termDatesRoutes from './routes/term-dates';
 import scheduleRoutes from './routes/schedule';
 import scheduleGeneratorRoutes from './routes/schedule-generator';
 import skolverketRoutes from './routes/skolverket';
+import assistantRoutes from './routes/assistant';
 
 // API routes
 // Skolverket proxy first (no auth required, public data)
@@ -43,6 +44,7 @@ app.use('/api', serviceDistributionRoutes);
 app.use('/api', termDatesRoutes);
 app.use('/api', scheduleRoutes);
 app.use('/api', scheduleGeneratorRoutes);
+app.use('/api', assistantRoutes);
 
 // Error handling middleware
 app.use((err: Error, req: Request, res: Response, next: any) => {
@@ -51,9 +53,17 @@ app.use((err: Error, req: Request, res: Response, next: any) => {
 });
 
 // Start server
+import { recoverInterruptedJobs } from './solver/job-queue';
+
 app.listen(port, () => {
     console.log(`⚡️ Server is running on port ${port}`);
     console.log(`🔗 Health check: http://localhost:${port}/health`);
+
+    // Jobb som var queued/running när servern stängdes markeras som aborted,
+    // så att schemaläggaren ser det och kan starta om dem (K5).
+    recoverInterruptedJobs().catch((err) => {
+        console.error('[JobQueue] Failed to recover interrupted jobs:', err);
+    });
 });
 
 export default app;

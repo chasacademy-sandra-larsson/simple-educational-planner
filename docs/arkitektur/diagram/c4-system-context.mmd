@@ -1,0 +1,13 @@
+flowchart TB
+    user["👤 Schemaläggare<br/>[Person]<br/>Lägger in grunddata, genererar<br/>och justerar skolans schema"]
+
+    system["Schemaplanering<br/>[Software System]<br/>Genererar gymnasieskolans schema<br/>utifrån klasser, lärare och salar"]
+
+    skolverket["Skolverkets API<br/>[Externt system]<br/>Program, inriktningar, kurser"]
+    ai["AI-tjänst / LLM-leverantör<br/>[Externt system]<br/>Idag Anthropic, ej låst"]
+    skola24["Skola24<br/>[Externt system, PLANERAT]<br/>Där lärare och elever ser schemat"]
+
+    user -->|"Lägger in data, genererar schema<br/>HTTPS"| system
+    system -->|"Hämtar program och kurser<br/>REST/JSON"| skolverket
+    system -->|"Tolkar uppladdade filer och chatt<br/>HTTPS"| ai
+    system -.->|"Exporterar färdigt schema<br/>(planerat)"| skola24

@@ -1,14 +1,33 @@
 // TypeScript types for API requests and responses
 // These should match the backend types
 
+/**
+ * Kurskategorierna som Skolverket-proxyn levererar. PROGRAMME_SPECIALIZATION
+ * (programfördjupning) och GYMNASIEARBETE är egna kategorier — tidigare
+ * smögs de in som ORIENTATION respektive PROGRAMME_SPECIFIC_SUBJECTS, vilket
+ * gjorde inriktning och programfördjupning omöjliga att validera var för sig.
+ */
+export type CourseCategory =
+    | 'FOUNDATIONAL_SUBJECTS'
+    | 'PROGRAMME_SPECIFIC_SUBJECTS'
+    | 'ORIENTATION'
+    | 'PROGRAMME_SPECIALIZATION'
+    | 'INDIVIDUAL_CHOICE'
+    | 'GYMNASIEARBETE';
+
+export type TermId = 'term1' | 'term2' | 'term3' | 'term4' | 'term5' | 'term6';
+
+export type CurriculumStatus = 'draft' | 'approved' | 'archived';
+
 export interface CourseAssignment {
     id?: string; // Course instance ID
     courseCode: string;
     courseName: string;
+    subject?: string | null; // Skolverket subject for room allowedSubjects matching
     points: number;
-    category: 'FOUNDATIONAL_SUBJECTS' | 'PROGRAMME_SPECIFIC_SUBJECTS' | 'ORIENTATION' | 'INDIVIDUAL_CHOICE' | 'GYMNASIEARBETE';
+    category: CourseCategory;
     year: 1 | 2 | 3;
-    terms: ("term1" | "term2" | "term3" | "term4" | "term5" | "term6")[]; // Array of terms this course spans over
+    terms: TermId[]; // Array of terms this course spans over
     teacherId?: string | null;
     teacherName?: string | null;
     roomId?: string | null;
@@ -40,6 +59,8 @@ export interface Project {
     latestLunchTime?: string; // TIME format: "HH:MM:SS"
     shortestBreakBetweenLessons?: number; // minutes
     longestBreakBetweenLessons?: number; // minutes
+    teacherBreakMinutes?: number; // minutes between a teacher's lessons (default 15)
+    fullTimeServicePoints?: number; // service points that count as 100% tjänst (default 600)
     createdAt: string;
     updatedAt: string;
 }
@@ -64,7 +85,7 @@ export interface ClassCurriculum {
     courses: CourseAssignment[];
     totalPoints: number;
     isValid: number;
-    status: 'draft' | 'approved' | 'archived';
+    status: CurriculumStatus;
     version: number;
     createdAt?: string;
     updatedAt?: string;
@@ -102,6 +123,8 @@ export interface CreateProjectRequest {
     latestLunchTime?: string; // TIME format: "HH:MM:SS"
     shortestBreakBetweenLessons?: number; // minutes
     longestBreakBetweenLessons?: number; // minutes
+    teacherBreakMinutes?: number; // minutes
+    fullTimeServicePoints?: number; // points
 }
 
 export interface CreateClassRequest {
@@ -115,6 +138,10 @@ export interface CreateClassRequest {
 
 export interface UpdateCurriculumRequest {
     courses: CourseAssignment[];
+}
+
+export interface UpdateCurriculumStatusRequest {
+    status: CurriculumStatus;
 }
 
 export interface Teacher {
@@ -206,9 +233,22 @@ export interface ProjectScheduleCalculation {
 }
 
 // Generated schedule types
-export type ScheduleStatus = 'draft' | 'approved' | 'archived' | 'failed';
+// ADR-0008: lifecycle is draft → active → superseded. `failed` is set when solver returns no schedule.
+// `approved`/`archived` are legacy aliases kept for backward compatibility with old data.
+export type ScheduleStatus = 'draft' | 'active' | 'superseded' | 'failed' | 'approved' | 'archived';
 export type SolverStatus = 'OPTIMAL' | 'FEASIBLE' | 'INFEASIBLE' | 'TIMEOUT' | 'ERROR';
 export type TermType = 'fall' | 'spring';
+
+// Preflight warnings produced by the backend before the solver runs.
+export type PreflightSeverity = 'warning' | 'error';
+export interface PreflightWarning {
+    severity: PreflightSeverity;
+    type: string;
+    message: string;
+    courseInstanceId?: string;
+    teacherId?: string;
+    classId?: string;
+}
 
 export interface GeneratedSchedule {
     id: string;
@@ -252,18 +292,33 @@ export interface GenerateScheduleRequest {
     academicYear: string;
     termType: TermType;
     specificTerm?: string; // Optional: specific term (term1, term2, etc.) - defaults to first term of termType
+    timeoutSeconds?: number; // Solver time limit: 60 (snabb), 120 (normal), 300 (grundlig)
+}
+
+// Asynkron generering (ADR-0012): statusen sparas i databasen så att
+// "Generering pågår" kan visas även efter en omladdning (Övning 5).
+// aborted = avbruten av systemet (omstart), failed = fel i solvern.
+export type GenerationJobStatus = 'queued' | 'running' | 'succeeded' | 'infeasible' | 'aborted' | 'failed';
+
+export interface GenerationJob {
+    id: string;
+    projectId: string;
+    scheduleId: string | null; // Set when status is 'succeeded'
+    status: GenerationJobStatus;
+    name: string | null;
+    academicYear: string;
+    termType: TermType;
+    specificTerm: string;
+    timeoutSeconds: number | null;
+    message: string | null;
+    queuedAt: string;
+    startedAt: string | null;
+    finishedAt: string | null;
 }
 
 export interface GenerateScheduleResponse {
-    schedule: GeneratedSchedule;
-    result: {
-        success: boolean;
-        status: SolverStatus;
-        message: string;
-        lessonCount: number;
-        solverTimeMs: number;
-        totalConflicts: number;
-    };
+    job: GenerationJob;
+    preflight: PreflightWarning[];
 }
 
 export interface ScheduleWithLessons {

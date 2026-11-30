@@ -7,6 +7,7 @@ import { db } from '../db';
 import {
     projects,
     generatedSchedules,
+    generationJobs,
     scheduledLessons,
     courseInstances,
     projectClasses,
@@ -16,11 +17,12 @@ import {
 import { eq, and, desc, inArray } from 'drizzle-orm';
 import { authMiddleware, AuthRequest } from '../middleware/auth';
 import {
-    generateSchedule,
     loadSolverData,
     getAvailableAcademicYears,
     preflightCheck,
+    runPreflight,
 } from '../solver';
+import { enqueueGenerationJob } from '../solver/job-queue';
 
 const router = Router();
 
@@ -31,16 +33,21 @@ router.use(authMiddleware);
 router.post('/projects/:id/schedules/generate', async (req: AuthRequest, res: Response) => {
     try {
         const { id: projectId } = req.params;
-        const { name, academicYear, termType, specificTerm } = req.body as {
+        const { name, academicYear, termType, specificTerm, timeoutSeconds } = req.body as {
             name?: string;
             academicYear: string;
             termType: 'fall' | 'spring';
             specificTerm?: string; // Optional: specific term (term1, term2, etc.)
+            timeoutSeconds?: number; // Solver time limit: 60 (snabb), 120 (normal), 300 (grundlig)
         };
 
         // Validate input
         if (!academicYear || !termType) {
             return res.status(400).json({ error: 'academicYear and termType are required' });
+        }
+
+        if (timeoutSeconds !== undefined && (typeof timeoutSeconds !== 'number' || timeoutSeconds < 10 || timeoutSeconds > 600)) {
+            return res.status(400).json({ error: 'timeoutSeconds must be a number between 10 and 600' });
         }
 
         if (!['fall', 'spring'].includes(termType)) {
@@ -78,61 +85,101 @@ router.post('/projects/:id/schedules/generate', async (req: AuthRequest, res: Re
         // Preflight check (warnings only, don't block)
         const preflight = preflightCheck(solverInput);
         if (!preflight.valid) {
-            console.warn('[Schedule API] Preflight warnings:', preflight.issues);
+            console.warn('[Schedule API] Preflight (legacy) warnings:', preflight.issues);
         }
 
-        // Generate the schedule
-        console.log('[Schedule API] Starting schedule generation...');
-        const result = await generateSchedule(solverInput);
-        console.log(`[Schedule API] Generation complete: success=${result.success}, status=${result.status}, lessons=${result.lessons.length}`);
+        // New v1 preflight: structured per-constraint checks.
+        const preflightWarnings = runPreflight(solverInput);
+        if (preflightWarnings.length > 0) {
+            console.warn(`[Schedule API] Preflight produced ${preflightWarnings.length} warnings (${preflightWarnings.filter(w => w.severity === 'error').length} errors)`);
+        }
 
-        // Create the schedule record
-        const scheduleName = name || `Schema ${academicYear} ${termType === 'fall' ? 'HT' : 'VT'}`;
-        const scheduleStatus = result.success ? 'draft' : 'failed';
+        // Asynkron generering (ADR-0012): skapa ett jobb, lägg det på kön och
+        // svara direkt med jobb-id. Frontend pollar jobbets status.
+        if (timeoutSeconds) {
+            solverInput.timeLimitSeconds = timeoutSeconds;
+        }
 
-        const [newSchedule] = await db.insert(generatedSchedules).values({
+        const [job] = await db.insert(generationJobs).values({
             projectId,
-            name: scheduleName,
+            name: name || null,
             academicYear,
             termType,
-            status: scheduleStatus,
-            solverStatus: result.status,
-            solverTimeMs: result.solverTimeMs,
-            totalConflicts: result.totalConflicts,
+            specificTerm: termToUse,
+            timeoutSeconds: solverInput.timeLimitSeconds ?? 120,
+            status: 'queued',
+            // Samma klocka som startedAt/finishedAt (JS), inte databasens now()
+            queuedAt: new Date(),
         }).returning();
 
-        // Insert scheduled lessons if successful
-        if (result.success && result.lessons.length > 0) {
-            await db.insert(scheduledLessons).values(
-                result.lessons.map(lesson => ({
-                    scheduleId: newSchedule.id,
-                    courseInstanceId: lesson.courseInstanceId,
-                    classId: lesson.classId,
-                    teacherId: lesson.teacherId,
-                    roomId: lesson.roomId,
-                    dayOfWeek: lesson.dayOfWeek,
-                    startTime: lesson.startTime,
-                    endTime: lesson.endTime,
-                    lessonIndex: lesson.lessonIndex,
-                    durationMinutes: lesson.durationMinutes,
-                }))
-            );
-        }
+        enqueueGenerationJob(job.id, solverInput);
+        console.log(`[Schedule API] Generation job ${job.id} queued (time limit: ${solverInput.timeLimitSeconds ?? 120}s)`);
 
-        res.status(201).json({
-            schedule: newSchedule,
-            result: {
-                success: result.success,
-                status: result.status,
-                message: result.message,
-                lessonCount: result.lessons.length,
-                solverTimeMs: result.solverTimeMs,
-                totalConflicts: result.totalConflicts,
-            },
+        res.status(202).json({
+            job,
+            preflight: preflightWarnings,
         });
     } catch (error) {
         console.error('Generate schedule error:', error);
-        res.status(500).json({ error: 'Failed to generate schedule' });
+        res.status(500).json({ error: 'Failed to start schedule generation' });
+    }
+});
+
+// GET /projects/:id/generation-jobs - Recent generation jobs for a project
+// Frontend uses this after a reload to find a job that is still queued/running.
+router.get('/projects/:id/generation-jobs', async (req: AuthRequest, res: Response) => {
+    try {
+        const { id: projectId } = req.params;
+
+        // Verify project ownership
+        const [project] = await db.select()
+            .from(projects)
+            .where(and(
+                eq(projects.id, projectId),
+                eq(projects.userId, req.userId!)
+            ))
+            .limit(1);
+
+        if (!project) {
+            return res.status(404).json({ error: 'Project not found' });
+        }
+
+        const jobs = await db.select()
+            .from(generationJobs)
+            .where(eq(generationJobs.projectId, projectId))
+            .orderBy(desc(generationJobs.queuedAt))
+            .limit(10);
+
+        res.json(jobs);
+    } catch (error) {
+        console.error('List generation jobs error:', error);
+        res.status(500).json({ error: 'Failed to list generation jobs' });
+    }
+});
+
+// GET /projects/:id/generation-jobs/:jobId - Status for one generation job
+router.get('/projects/:id/generation-jobs/:jobId', async (req: AuthRequest, res: Response) => {
+    try {
+        const { id: projectId, jobId } = req.params;
+
+        const [row] = await db.select()
+            .from(generationJobs)
+            .innerJoin(projects, eq(generationJobs.projectId, projects.id))
+            .where(and(
+                eq(generationJobs.id, jobId),
+                eq(generationJobs.projectId, projectId),
+                eq(projects.userId, req.userId!)
+            ))
+            .limit(1);
+
+        if (!row) {
+            return res.status(404).json({ error: 'Generation job not found' });
+        }
+
+        res.json(row.generation_jobs);
+    } catch (error) {
+        console.error('Get generation job error:', error);
+        res.status(500).json({ error: 'Failed to get generation job' });
     }
 });
 
@@ -293,19 +340,20 @@ router.delete('/projects/:id/schedules/:scheduleId', async (req: AuthRequest, re
 });
 
 // PATCH /projects/:id/schedules/:scheduleId/status - Update schedule status
+// Statuses (ADR-0008): draft | active | superseded | failed
+// Setting a schedule to 'active' supersedes any other 'active' schedule for the same (project, academicYear, termType).
 router.patch('/projects/:id/schedules/:scheduleId/status', async (req: AuthRequest, res: Response) => {
     try {
         const { id: projectId, scheduleId } = req.params;
         const { status } = req.body as { status: string };
 
-        // Validate status
-        const validStatuses = ['draft', 'approved', 'archived'];
+        const validStatuses = ['draft', 'active', 'superseded', 'failed'];
         if (!status || !validStatuses.includes(status)) {
             return res.status(400).json({ error: `status must be one of: ${validStatuses.join(', ')}` });
         }
 
-        // Verify project ownership
-        const [schedule] = await db.select()
+        // Verify project ownership and fetch the target schedule
+        const [row] = await db.select()
             .from(generatedSchedules)
             .innerJoin(projects, eq(generatedSchedules.projectId, projects.id))
             .where(and(
@@ -315,11 +363,24 @@ router.patch('/projects/:id/schedules/:scheduleId/status', async (req: AuthReque
             ))
             .limit(1);
 
-        if (!schedule) {
+        if (!row) {
             return res.status(404).json({ error: 'Schedule not found' });
         }
 
-        // Update status
+        const targetSchedule = row.generated_schedules;
+
+        // If activating, supersede any existing active schedule for the same (project, academicYear, termType).
+        if (status === 'active') {
+            await db.update(generatedSchedules)
+                .set({ status: 'superseded', updatedAt: new Date() })
+                .where(and(
+                    eq(generatedSchedules.projectId, projectId),
+                    eq(generatedSchedules.academicYear, targetSchedule.academicYear),
+                    eq(generatedSchedules.termType, targetSchedule.termType),
+                    eq(generatedSchedules.status, 'active'),
+                ));
+        }
+
         const [updated] = await db.update(generatedSchedules)
             .set({ status, updatedAt: new Date() })
             .where(eq(generatedSchedules.id, scheduleId))
