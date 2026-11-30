@@ -92,6 +92,31 @@ Frontend ── POST /schedules/generate ──► API ── jobb ──► kö
 
 Lokalt är kön in-process (en FIFO i API-processen) och solvern startas som en Python-barnprocess. Hela kömekaniken ligger bakom en söm i `server/src/solver/job-queue.ts`: jobbmeddelandet bär all indata, precis som ett Service Bus-meddelande ska göra. När solvern bryts ut till en egen container byts bara den modulens insida ut.
 
+### AI-intaget: agenten som matar systemet
+
+Grunddata matas inte in via formulär utan genom att **prata och ladda upp filer**. I kontrollrummets chattpanel laddar schemaläggaren upp en personallista (CSV/XLSX, hur rörig som helst) eller skriver i fritext — en agent läser in datan, skriver den till databasen och frågar om det som saknas. Designen är beslutad i [ADR-0010](docs/adr/0010-ai-intake-agent.md).
+
+**Principen: orkestrerare, inte orakel.** Agenten får aldrig hitta på organisatoriska fakta — vem som undervisar en kurs, en lärares tjänstegrad, en sals kapacitet kan bara människan veta. Saknas det frågar den, kort och riktat. Och sanningen om *vad* som saknas kommer inte från modellens omdöme utan från **preflight**, den deterministiska kontroll som räknar ut vad som krävs innan ett schema kan genereras. Agentens arbetsloop:
+
+```
+läs in det användaren gav → titta först (list-verktyg, inga dubbletter) → skriv
+→ kör preflight → ställ riktade frågor om luckorna → upprepa tills preflight är rent
+```
+
+**Arbetsfördelningen språk/UI:** chatten är en bra *inmatningsyta* (bulk, röriga filer, "Vera tar matten i båda ekonomiklasserna") men en dålig *granskningsyta*. Därför ersätter agenten inte kontrollrummet — allt den skriver är redigerbart i tabellerna, och ett genererat schema blir aldrig aktivt utan att användaren själv trycker "Använd".
+
+**Var i koden:**
+
+| Del | Fil |
+|---|---|
+| Agent-loopen: systemprompt, 11 verktyg (läsa, skriva grunddata, preflight, generera — inga destruktiva), streamande route | `server/src/routes/assistant.ts` |
+| Filintaget: CSV/XLSX parsas server-side i minnet och sparas aldrig på disk (GDPR) | samma fil, `/assistant/files` |
+| Chattpanelen: verktygsanrop renderas som händelser ("La till 32 lärare ur personallista.xlsx") | `app/components/panels/assistant-panel.tsx` |
+
+**Agenten mäts, inte bedöms.** Eftersom slutmålet är deterministiskt (preflight 0 fel + korrekt databasinnehåll) betygsätts agenten programmatiskt mot sluttillståndet, aldrig mot transkriptet: en eval-svit kör riktiga API:t mot en engångsdatabas, med en simulerad rektor som bara svarar ur facit och en **fabrikationsdetektor** som underkänner varje skrivet värde som inte går att härleda ur inputfiler eller rektorssvar. Se [server/evals/intake/](server/evals/intake/README.md) — körs med `npm run evals:intake`.
+
+Kräver `ANTHROPIC_API_KEY` i `server/.env` (endast server-side).
+
 ### Repots delar
 
 | Del | Var | Teknik |
