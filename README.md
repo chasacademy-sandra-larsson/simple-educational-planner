@@ -107,11 +107,11 @@ Lokalt är kön in-process (en FIFO i API-processen) och solvern startas som en 
 
 ## AI-intaget — en egenutvecklad agent
 
-Datainmatningen drivs av en agent byggd för det här systemet: egen verktygsuppsättning mot domänmodellen, egna skyddslager och en egen eval-svit som mäter den. Det är inte en inbäddad chattbot utan en del av arkitekturen, med samma spårbarhet som resten (ADR-0010, ADR-0013).
+Datainmatningen drivs av en agent byggd för det här systemet: egna tool calls mot domänmodellen, guardrails i flera lager och en egen eval-svit som mäter den. Det är inte en inbäddad chattbot utan en del av arkitekturen, med samma spårbarhet som resten (ADR-0010, ADR-0013).
 
 **Så ser det ut för användaren.** Schemaläggaren öppnar chattpanelen i kontrollrummet och laddar upp skolans personallista — en Excel- eller CSV-fil, med hur röriga rubriker som helst — eller skriver rakt av: *"Vera Sand tar matten i båda ekonomiklasserna, hon jobbar heltid."* Agenten läser in, lägger upp lärarna i databasen och svarar med vad som fortfarande saknas: *"Klart — 3 lärare inlagda. Vem undervisar Svenska 1 i EK26B? Och vilken tjänstegrad har Leo Borg?"* Användaren svarar, agenten skriver, och när inget saknas föreslår den att generera schemat. Inga formulär, inget klickande igenom hundratals kurser. (Designbeslutet: [ADR-0010](docs/adr/0010-ai-intake-agent.md).)
 
-**Hur det fungerar under huven.** Agenten är en språkmodell som kör i en loop med **verktyg** — små, typade funktioner som är det enda sättet den kan röra systemet: lista lärare/salar/kurser, lägga till lärare, sätta tjänstepoäng, tilldela lärare till kurs, lägga till sal, köra preflight, generera schema. Varje verktyg går genom samma validerade kodvägar som det vanliga gränssnittet, och det finns **inga raderingsverktyg**. Uppladdade filer tolkas på servern, bara i minnet — personallistor sparas aldrig på disk (GDPR).
+**Hur det fungerar under huven.** Agenten är en språkmodell som kör i en loop med **tool calls** — små, typade funktioner som är det enda sättet den kan röra systemet: lista lärare/salar/kurser, lägga till lärare, sätta tjänstepoäng, tilldela lärare till kurs, lägga till sal, köra preflight, generera schema. Varje verktyg går genom samma validerade kodvägar som det vanliga gränssnittet, och det finns **inga raderingsverktyg**. Uppladdade filer tolkas på servern, bara i minnet — personallistor sparas aldrig på disk (GDPR).
 
 Loopen agenten är instruerad att följa:
 
@@ -120,7 +120,7 @@ läs in det användaren gav → titta först (så inga dubbletter skapas) → sk
 → kör preflight → ställ riktade frågor om luckorna → upprepa tills preflight är grön
 ```
 
-**Varför man kan lita på den.** En språkmodell kan hitta på saker. Systemet är därför byggt så att det inte behöver lita på modellen — skyddet ligger i fyra lager:
+**Varför man kan lita på den.** En språkmodell kan hitta på saker. Systemet är därför byggt så att det inte behöver lita på modellen — guardrails i fyra lager:
 
 1. **Preflight är domaren, inte modellen.** "Är allt klart?" avgörs av deterministisk kod som räknar på databasen (saknar någon kurs lärare? går schemat ihop?), aldrig av modellens eget omdöme.
 2. **Orkestrerare, inte orakel.** Fakta som bara människan kan veta — vem som undervisar vad, tjänstegrader, salskapacitet — får agenten aldrig gissa, bara fråga efter. Även om användaren säger "sätt något rimligt".
