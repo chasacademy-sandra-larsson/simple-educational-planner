@@ -2,6 +2,8 @@
 
 En webbplattform som gör det enkelt att lägga schema på gymnasiet.
 
+**Innehåll:** [Vad](#vad) · [Varför](#varför) · [Hur det fungerar](#hur-det-fungerar) (C4-diagram, arkitekturbeslut, genereringsflödet) · [AI-intaget](#ai-intaget-mata-in-skolans-data-genom-att-prata) · [Repots delar](#repots-delar) · [Komma igång](#komma-igång) · [Vidare läsning](#vidare-läsning)
+
 ## Vad
 
 Schemaläggaren (eller skoladministratören) lägger in skolans grunddata — klasser, kursplaner kopplade till Skolverkets program och kurser, lärare med tjänstegrad, salar och läsårets termindatum — och genererar sedan ett schemaförslag automatiskt. Grunddatan kan också matas in genom att chatta med en AI-assistent och ladda upp filer (Excel/CSV).
