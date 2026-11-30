@@ -92,30 +92,39 @@ Frontend ── POST /schedules/generate ──► API ── jobb ──► kö
 
 Lokalt är kön in-process (en FIFO i API-processen) och solvern startas som en Python-barnprocess. Hela kömekaniken ligger bakom en söm i `server/src/solver/job-queue.ts`: jobbmeddelandet bär all indata, precis som ett Service Bus-meddelande ska göra. När solvern bryts ut till en egen container byts bara den modulens insida ut.
 
-### AI-intaget: agenten som matar systemet
+### AI-intaget: mata in skolans data genom att prata
 
-Grunddata matas inte in via formulär utan genom att **prata och ladda upp filer**. I kontrollrummets chattpanel laddar schemaläggaren upp en personallista (CSV/XLSX, hur rörig som helst) eller skriver i fritext — en agent läser in datan, skriver den till databasen och frågar om det som saknas. Designen är beslutad i [ADR-0010](docs/adr/0010-ai-intake-agent.md).
+**Så ser det ut för användaren.** Schemaläggaren öppnar chattpanelen i kontrollrummet och laddar upp skolans personallista — en Excel- eller CSV-fil, med hur röriga rubriker som helst — eller skriver rakt av: *"Vera Sand tar matten i båda ekonomiklasserna, hon jobbar heltid."* Agenten läser in, lägger upp lärarna i databasen och svarar med vad som fortfarande saknas: *"Klart — 3 lärare inlagda. Vem undervisar Svenska 1 i EK26B? Och vilken tjänstegrad har Leo Borg?"* Användaren svarar, agenten skriver, och när inget saknas föreslår den att generera schemat. Inga formulär, inget klickande igenom hundratals kurser. (Designbeslutet: [ADR-0010](docs/adr/0010-ai-intake-agent.md).)
 
-**Principen: orkestrerare, inte orakel.** Agenten får aldrig hitta på organisatoriska fakta — vem som undervisar en kurs, en lärares tjänstegrad, en sals kapacitet kan bara människan veta. Saknas det frågar den, kort och riktat. Och sanningen om *vad* som saknas kommer inte från modellens omdöme utan från **preflight**, den deterministiska kontroll som räknar ut vad som krävs innan ett schema kan genereras. Agentens arbetsloop:
+**Hur det fungerar under huven.** Agenten är en språkmodell som kör i en loop med **verktyg** — små, typade funktioner som är det enda sättet den kan röra systemet: lista lärare/salar/kurser, lägga till lärare, sätta tjänstepoäng, tilldela lärare till kurs, lägga till sal, köra preflight, generera schema. Varje verktyg går genom samma validerade kodvägar som det vanliga gränssnittet, och det finns **inga raderingsverktyg**. Uppladdade filer tolkas på servern, bara i minnet — personallistor sparas aldrig på disk (GDPR).
+
+Loopen agenten är instruerad att följa:
 
 ```
-läs in det användaren gav → titta först (list-verktyg, inga dubbletter) → skriv
-→ kör preflight → ställ riktade frågor om luckorna → upprepa tills preflight är rent
+läs in det användaren gav → titta först (så inga dubbletter skapas) → skriv
+→ kör preflight → ställ riktade frågor om luckorna → upprepa tills preflight är grön
 ```
 
-**Arbetsfördelningen språk/UI:** chatten är en bra *inmatningsyta* (bulk, röriga filer, "Vera tar matten i båda ekonomiklasserna") men en dålig *granskningsyta*. Därför ersätter agenten inte kontrollrummet — allt den skriver är redigerbart i tabellerna, och ett genererat schema blir aldrig aktivt utan att användaren själv trycker "Använd".
+**Varför man kan lita på den.** En språkmodell kan hitta på saker. Systemet är därför byggt så att det inte behöver lita på modellen — skyddet ligger i fyra lager:
 
-**Var i koden:**
+1. **Preflight är domaren, inte modellen.** "Är allt klart?" avgörs av deterministisk kod som räknar på databasen (saknar någon kurs lärare? går schemat ihop?), aldrig av modellens eget omdöme.
+2. **Orkestrerare, inte orakel.** Fakta som bara människan kan veta — vem som undervisar vad, tjänstegrader, salskapacitet — får agenten aldrig gissa, bara fråga efter. Även om användaren säger "sätt något rimligt".
+3. **Proveniens** ([ADR-0013](docs/adr/0013-proveniens-for-agentskrivningar.md)): varje skrivning kräver en angiven källa ("rad 3 i personal.csv", "användarens svar i chatten") och loggas i tabellen `agent_writes`. Kan modellen inte peka på en källa går skrivningen inte att göra.
+4. **Människan har sista ordet.** Allt agenten skriver syns och kan ändras i kontrollrummets tabeller, och ett genererat schema blir aldrig aktivt utan att användaren trycker "Använd". Chatten är inmatningsytan; tabellerna och schemarutnätet är granskningsytan.
+
+**Hur vi vet att den fungerar.** Agenten testas med en eval-svit ([server/evals/intake/](server/evals/intake/README.md)): åtta scenarier med alltifrån rena filer till trasiga rubriker, dubbletter och rena lockbeten ("gissa tjänstegraderna åt mig"). En simulerad rektor (billig modell) svarar på agentens frågor — men bara ur ett facit. Efteråt betygsätts **databasens sluttillstånd**, inte konversationen: blev allt infört korrekt, är preflight grön, förblev schemat utkast, och framför allt — går varje skrivet värde att härleda ur filerna eller rektorns svar? Sviten hittade redan under sin första vecka tre riktiga buggar och lyfte en billig modell från 2/8 till 7/8 godkända scenarier genom bättre verktygsdesign. Kör: `cd server && npm run evals:intake`.
+
+**Var koden ligger:**
 
 | Del | Fil |
 |---|---|
-| Agent-loopen: systemprompt, 11 verktyg (läsa, skriva grunddata, preflight, generera — inga destruktiva), streamande route | `server/src/routes/assistant.ts` |
-| Filintaget: CSV/XLSX parsas server-side i minnet och sparas aldrig på disk (GDPR) | samma fil, `/assistant/files` |
-| Chattpanelen: verktygsanrop renderas som händelser ("La till 32 lärare ur personallista.xlsx") | `app/components/panels/assistant-panel.tsx` |
+| Agent-loopen: systemprompt, verktygen, streamande chat-route | `server/src/routes/assistant.ts` |
+| Filtolkningen (CSV/XLSX, i minnet) | samma fil, endpoint `/assistant/files` |
+| Chattpanelen (verktygsanrop visas som händelser: "La till lärare — Vera Sand") | `app/components/panels/assistant-panel.tsx` |
+| Modellval: Anthropic eller OpenRouter | `server/src/lib/ai-model.ts` |
+| Eval-sviten | `server/evals/intake/` |
 
-**Agenten mäts, inte bedöms.** Eftersom slutmålet är deterministiskt (preflight 0 fel + korrekt databasinnehåll) betygsätts agenten programmatiskt mot sluttillståndet, aldrig mot transkriptet: en eval-svit kör riktiga API:t mot en engångsdatabas, med en simulerad rektor som bara svarar ur facit och en **fabrikationsdetektor** som underkänner varje skrivet värde som inte går att härleda ur inputfiler eller rektorssvar. Se [server/evals/intake/](server/evals/intake/README.md) — körs med `npm run evals:intake`.
-
-Kräver `ANTHROPIC_API_KEY` i `server/.env` (endast server-side).
+**Konfiguration:** `ANTHROPIC_API_KEY` i `server/.env` (endast server-side). Modellen kan bytas med `ASSISTANT_MODEL` — ett id med `/` (t.ex. `google/gemini-2.5-flash`) går via OpenRouter och kräver `OPENROUTER_API_KEY`. Leverantören är medvetet inte låst.
 
 ### Repots delar
 
