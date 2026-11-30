@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from 'react';
+import { Fragment, useState, useEffect } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { api } from '@/app/lib/api';
 import type { Project } from '@/app/lib/api/types';
@@ -166,18 +166,20 @@ export default function GlobalHeader({ currentProjectId, currentProjectName }: G
                         <BreadcrumbNav>
                             <BreadcrumbList>
                                 {breadcrumbs.map((crumb, index) => (
-                                    <BreadcrumbItem key={index}>
+                                    <Fragment key={index}>
                                         {index > 0 && <BreadcrumbSeparator />}
-                                        {crumb.href ? (
-                                            <BreadcrumbLink
-                                                render={<button onClick={() => router.push(crumb.href!)} />}
-                                            >
-                                                {crumb.label}
-                                            </BreadcrumbLink>
-                                        ) : (
-                                            <BreadcrumbPage>{crumb.label}</BreadcrumbPage>
-                                        )}
-                                    </BreadcrumbItem>
+                                        <BreadcrumbItem>
+                                            {crumb.href ? (
+                                                <BreadcrumbLink
+                                                    render={<button onClick={() => router.push(crumb.href!)} />}
+                                                >
+                                                    {crumb.label}
+                                                </BreadcrumbLink>
+                                            ) : (
+                                                <BreadcrumbPage>{crumb.label}</BreadcrumbPage>
+                                            )}
+                                        </BreadcrumbItem>
+                                    </Fragment>
                                 ))}
                             </BreadcrumbList>
                         </BreadcrumbNav>
