@@ -358,6 +358,7 @@ Tillägg efter scenariot "måndag i augusti" (30/11):
    - **Åtgärd 1: Cache (Sandra, 30/11).** Program och kurser ändras någon gång per år, så Skolverkets svar kan cachas, till exempel ett dygn. Om Skolverket ligger nere hämtas listan från cachen. → Används även i caching-resonemanget i Uppgift 2.
    - **Åtgärd 2: Timeout på 5 s (Sandra, 30/11).** Ett normalt svar tar under 1 s. Efter 5 s visas "Skolverket svarar inte just nu, försök igen om en stund". Kod: `fetch(url, { signal: AbortSignal.timeout(5000) })`.
    - **Kombination:** Vid timeout visas ett utgånget svar från cachen, om det finns ett (*stale-while-error*). Kurser från förra veckan är bättre än ingenting.
+   - *Implementerat (12/12)* i `server/src/routes/skolverket.ts`: 5 s timeout, dygnscache i minnet, stale-while-error, och 404 skickas vidare ocachat (att ett program inte finns är ett riktigt svar). Uppmätt: kallt anrop ~130 ms, cachat ~1 ms. Svar ur utgången cache markeras med headern `X-Skolverket-Cache: stale`.
 3. Vilka beroenden kan ge en kedja av fel?
    - **API → Skolverket** och **API → AI-tjänsten** (Sandra, 30/11). Det är synkrona anrop utan timeout. Om tjänsten hänger sig binder anropen upp API:t, och då blir det långsamt för alla användare (kaskadfel). AI-anrop tar 10–30 s även normalt.
    - Åtgärd: timeout på båda. För AI: ett tydligt meddelande om att tjänsten inte svarar, så att schemaläggaren kan fylla i för hand.

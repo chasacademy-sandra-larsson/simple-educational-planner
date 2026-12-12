@@ -13,22 +13,77 @@ const BASE_URL = "https://api.skolverket.se/syllabus/v1";
 // No authentication required - Skolverket data is public
 
 /**
+ * Timeout + dygnscache med stale-while-error (Övning 6 i arbetsdokumentet).
+ *
+ * - Ett normalt svar tar < 1 s; utan timeout hänger anropet i ~4 min när
+ *   Skolverket ligger nere och binder upp API:t (kaskadfel-risken).
+ * - Program och kurser ändras någon gång per år, så ett dygns cache är säkert.
+ * - Stale-while-error: vid timeout/fel returneras ett utgånget cachesvar om
+ *   det finns — kurser från igår är bättre än ingenting.
+ */
+const TIMEOUT_MS = 5000;
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+interface CacheEntry {
+    data: unknown;
+    fetchedAt: number;
+}
+const cache = new Map<string, CacheEntry>();
+
+type SkolverketResult =
+    | { ok: true; data: unknown; stale: boolean }
+    | { ok: false; status: number; message: string };
+
+async function fetchSkolverket(path: string): Promise<SkolverketResult> {
+    const cached = cache.get(path);
+    if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
+        return { ok: true, data: cached.data, stale: false };
+    }
+
+    try {
+        const response = await fetch(`${BASE_URL}${path}`, {
+            headers: { Accept: 'application/json' },
+            signal: AbortSignal.timeout(TIMEOUT_MS),
+        });
+        if (response.status === 404) {
+            // Ett riktigt svar (resursen finns inte) — ska inte maskeras av cachen
+            return { ok: false, status: 404, message: 'Hittades inte hos Skolverket' };
+        }
+        if (!response.ok) {
+            throw new Error(`Skolverket svarade ${response.status}`);
+        }
+        const data = await response.json();
+        cache.set(path, { data, fetchedAt: Date.now() });
+        return { ok: true, data, stale: false };
+    } catch (err) {
+        if (cached) {
+            console.warn(`[Skolverket] ${path}: ${err instanceof Error ? err.message : err} — använder utgånget cachesvar`);
+            return { ok: true, data: cached.data, stale: true };
+        }
+        const timedOut = err instanceof Error && err.name === 'TimeoutError';
+        console.error(`[Skolverket] ${path}:`, err);
+        return {
+            ok: false,
+            status: 503,
+            message: timedOut
+                ? 'Skolverket svarar inte just nu (timeout). Försök igen om en stund.'
+                : 'Kunde inte nå Skolverkets API. Försök igen om en stund.',
+        };
+    }
+}
+
+/**
  * GET /api/skolverket/programs
  * Get all programs from Skolverket
  */
 router.get('/programs', async (req: Request, res: Response) => {
     try {
-        const response = await fetch(`${BASE_URL}/programs`, {
-            headers: { Accept: "application/json" },
-        });
-
-        if (!response.ok) {
-            return res.status(response.status).json({
-                error: `Skolverket API error: ${response.statusText}`
-            });
+        const result = await fetchSkolverket('/programs');
+        if (!result.ok) {
+            return res.status(result.status).json({ error: result.message });
         }
-
-        const data = await response.json() as any;
+        if (result.stale) res.set('X-Skolverket-Cache', 'stale');
+        const data = result.data as any;
 
         // Extract just the programs array
         const programs = data.programs || data;
@@ -60,17 +115,12 @@ router.get('/programs/:code', async (req: Request, res: Response) => {
     try {
         const { code } = req.params;
 
-        const response = await fetch(`${BASE_URL}/programs/${code}`, {
-            headers: { Accept: "application/json" },
-        });
-
-        if (!response.ok) {
-            return res.status(response.status).json({
-                error: `Skolverket API error: ${response.statusText}`
-            });
+        const result = await fetchSkolverket(`/programs/${encodeURIComponent(code)}`);
+        if (!result.ok) {
+            return res.status(result.status).json({ error: result.message });
         }
-
-        const data = await response.json() as any;
+        if (result.stale) res.set('X-Skolverket-Cache', 'stale');
+        const data = result.data as any;
         const program = data.program;
 
         if (!program) {
@@ -147,17 +197,12 @@ router.get('/programs/:code/orientations', async (req: Request, res: Response) =
     try {
         const { code } = req.params;
 
-        const response = await fetch(`${BASE_URL}/programs/${code}`, {
-            headers: { Accept: "application/json" },
-        });
-
-        if (!response.ok) {
-            return res.status(response.status).json({
-                error: `Skolverket API error: ${response.statusText}`
-            });
+        const result = await fetchSkolverket(`/programs/${encodeURIComponent(code)}`);
+        if (!result.ok) {
+            return res.status(result.status).json({ error: result.message });
         }
-
-        const data = await response.json() as any;
+        if (result.stale) res.set('X-Skolverket-Cache', 'stale');
+        const data = result.data as any;
         const program = data.program;
 
         if (!program) {
@@ -187,17 +232,12 @@ router.get('/programs/:code/courses', async (req: Request, res: Response) => {
         const { code } = req.params;
         const orientationCode = req.query.orientation as string | undefined;
 
-        const response = await fetch(`${BASE_URL}/programs/${code}`, {
-            headers: { Accept: "application/json" },
-        });
-
-        if (!response.ok) {
-            return res.status(response.status).json({
-                error: `Skolverket API error: ${response.statusText}`
-            });
+        const result = await fetchSkolverket(`/programs/${encodeURIComponent(code)}`);
+        if (!result.ok) {
+            return res.status(result.status).json({ error: result.message });
         }
-
-        const data = await response.json() as any;
+        if (result.stale) res.set('X-Skolverket-Cache', 'stale');
+        const data = result.data as any;
         const program = data.program;
 
         if (!program) {
