@@ -161,6 +161,37 @@ export interface CreateTeacherRequest {
     notes?: string;
 }
 
+// Tjänstefördelning för en lärare och ett läsår (teacher_service_distributions)
+export interface ServiceDistribution {
+    id: string;
+    teacherId: string;
+    projectId: string;
+    academicYear: string; // t.ex. "2026/2027"
+    servicePoints: number;
+    assignedPoints: number;
+    createdAt: string;
+    updatedAt: string;
+}
+
+// Rå course_instances-rad, som lärartilldelnings-endpointen returnerar
+export interface CourseInstance {
+    id: string;
+    curriculumId: string;
+    classId: string;
+    teacherId: string | null;
+    roomId: string | null;
+    courseCode: string;
+    courseName: string;
+    subject: string | null;
+    points: number;
+    category: CourseCategory;
+    year: number;
+    terms: TermId[];
+    lessonDuration: number | null;
+    createdAt: string;
+    updatedAt: string;
+}
+
 export interface Room {
     id: string;
     projectId: string;

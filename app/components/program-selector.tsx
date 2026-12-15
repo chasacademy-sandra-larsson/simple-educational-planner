@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getPrograms, Program, SCHOOL_TYPE_MAPPING } from "../lib/syllabus-api";
+import { getPrograms, Program } from "../lib/syllabus-api";
 
 interface ProgramSelectorProps {
     onSelect: (programCode: string) => void;

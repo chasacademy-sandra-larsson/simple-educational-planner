@@ -25,6 +25,8 @@ UI copy is in Swedish — preserve language when editing user-facing strings.
 ### Backend (run from `/server`)
 - `npm run dev` — `tsx watch src/index.ts`, Express on :3001.
 - `npm run build && npm start` — compile to `dist/` and run with node.
+- `npm run lint` — typescript-eslint (own flat config; the root lint ignores `server/`).
+- TypeScript is pinned to exactly 5.3.3: with 5.9.x, `tsc` runs out of memory (8 GB+) on this codebase's type load (Drizzle inference). Test `tsc --noEmit` before bumping.
 - `npm run db:generate` — create migration SQL from `src/db/schema.ts`.
 - `npm run db:migrate` — apply migrations (`src/db/migrate.ts`).
 - `npm run db:push` — push schema directly (dev only).

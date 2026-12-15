@@ -7,14 +7,6 @@ import { projects } from '../db/schema';
 
 const router = Router();
 
-// Room request types
-interface CreateRoomRequest {
-    roomNumber: string;
-    roomType?: string;
-    capacity?: number;
-    notes?: string;
-}
-
 // All routes require authentication
 router.use(authMiddleware);
 

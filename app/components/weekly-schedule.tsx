@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from 'react';
-import type { ProjectWithDetails, ProjectScheduleCalculation, ClassScheduleInfo, CourseScheduleCalculation } from '@/app/lib/api/types';
+import type { ProjectWithDetails, ProjectScheduleCalculation, CourseScheduleCalculation } from '@/app/lib/api/types';
 import { api } from '@/app/lib/api';
 import { Skeleton } from '@/components/ui/skeleton';
 
@@ -322,7 +322,7 @@ export default function WeeklySchedule({ project }: WeeklyScheduleProps) {
                         </div>
 
                         {/* Time slots */}
-                        {timeSlots.map((time, index) => (
+                        {timeSlots.map((time) => (
                             <div key={time} className="grid grid-cols-6 gap-1 mb-1">
                                 <div className="p-2 bg-muted rounded text-muted-foreground text-sm">
                                     {time}

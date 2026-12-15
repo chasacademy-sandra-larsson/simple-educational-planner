@@ -8,6 +8,7 @@
         "db:seed-27": "tsx scripts/seed-27-classes.ts",
         "dev": "tsx watch src/index.ts",
         "build": "tsc",
+        "lint": "eslint .",
         "start": "node dist/index.js",
         "db:generate": "drizzle-kit generate",
         "db:migrate": "tsx src/db/migrate.ts",
@@ -55,7 +56,9 @@
         "@types/node": "^20.10.5",
         "drizzle-dbml-generator": "^0.10.0",
         "drizzle-kit": "^0.31.8",
+        "eslint": "^10.17.0",
         "tsx": "^4.21.0",
-        "typescript": "^5.3.3"
+        "typescript": "5.3.3",
+        "typescript-eslint": "^8.76.0"
     }
 }

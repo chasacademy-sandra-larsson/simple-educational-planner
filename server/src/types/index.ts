@@ -22,6 +22,7 @@ export function isCourseCategory(value: unknown): value is CourseCategory {
 export interface CourseAssignment {
     courseCode: string;
     courseName: string;
+    subject?: string | null; // Skolverket-ämne för salsmatchning (rooms.allowedSubjects)
     points: number;
     category: CourseCategory;
     year: 1 | 2 | 3;

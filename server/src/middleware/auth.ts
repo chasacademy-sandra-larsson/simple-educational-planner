@@ -17,7 +17,7 @@ export const authMiddleware = (req: AuthRequest, res: Response, next: NextFuncti
         req.userId = decoded.userId;
 
         next();
-    } catch (error) {
+    } catch {
         return res.status(401).json({ error: 'Invalid token' });
     }
 };

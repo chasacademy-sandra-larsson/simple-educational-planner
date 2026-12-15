@@ -100,7 +100,7 @@ export function generateTimeSlots(
     lessonDuration: number
 ): TimeSlot[] {
     const slots: TimeSlot[] = [];
-    const { earliestLessonStart, latestLessonEnd, shortestBreakBetweenLessons } = settings;
+    const { earliestLessonStart, latestLessonEnd } = settings;
 
     // Time slot increment (typically 5 or 15 minutes)
     const slotIncrement = 15; // 15-minute increments for flexibility

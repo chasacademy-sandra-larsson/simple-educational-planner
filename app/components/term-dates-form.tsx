@@ -18,7 +18,6 @@ export default function TermDatesForm({ project, onUpdate }: TermDatesFormProps)
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
     const [success, setSuccess] = useState('');
-    const [selectedYear, setSelectedYear] = useState<GymnasiumYear>(1);
     const [isEditing, setIsEditing] = useState(false);
 
     // Form data for creating/editing term dates
@@ -114,7 +113,6 @@ export default function TermDatesForm({ project, onUpdate }: TermDatesFormProps)
                 springTermEnd: `${startYear + 1}-06-14`,
             });
         }
-        setSelectedYear(year);
         setIsEditing(true);
         setError('');
         setSuccess('');
@@ -165,7 +163,7 @@ export default function TermDatesForm({ project, onUpdate }: TermDatesFormProps)
             setSuccess('Terminstider borttagna');
             onUpdate?.();
             setTimeout(() => setSuccess(''), 3000);
-        } catch (err) {
+        } catch {
             setError('Kunde inte ta bort terminstider');
         }
     };

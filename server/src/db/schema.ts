@@ -62,7 +62,7 @@ export const classCurricula = pgTable('class_curricula', {
     version: integer('version').notNull().default(1), // For versioning
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
-}, (table) => ({
+}, (_table) => ({
     // Unique constraint: one active curriculum per class (draft or approved)
     // Note: This constraint is simplified - PostgreSQL doesn't support partial unique constraints easily
     // We'll handle this in application logic instead

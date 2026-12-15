@@ -7,14 +7,6 @@ import { projects } from '../db/schema';
 
 const router = Router();
 
-// Teacher request types
-interface CreateTeacherRequest {
-    name: string;
-    email?: string;
-    subject?: string;
-    notes?: string;
-}
-
 // All routes require authentication
 router.use(authMiddleware);
 

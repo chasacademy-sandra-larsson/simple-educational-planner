@@ -4,8 +4,6 @@ import { projects, projectClasses, courseInstances, classCurricula, teachers, cl
 import { eq, and, desc, inArray } from 'drizzle-orm';
 import { authMiddleware, AuthRequest } from '../middleware/auth';
 import {
-    CreateProjectRequest,
-    CreateClassRequest,
     UpdateCurriculumRequest,
     UpdateCurriculumStatusRequest,
     CurriculumStatus,
@@ -349,7 +347,7 @@ router.delete('/classes/:classId', async (req: AuthRequest, res: Response) => {
 // Update curriculum for a class
 router.put('/classes/:classId/curriculum', async (req: AuthRequest, res: Response) => {
     try {
-        const { courses } = req.body;
+        const { courses } = req.body as UpdateCurriculumRequest;
         const classId = req.params.classId;
 
         // Verify class exists and user has access
@@ -373,7 +371,7 @@ router.put('/classes/:classId/curriculum', async (req: AuthRequest, res: Respons
         }
 
         // Calculate total points
-        const totalPoints = courses.reduce((sum: number, course: any) => sum + course.points, 0);
+        const totalPoints = courses.reduce((sum, course) => sum + course.points, 0);
         const isValid = totalPoints === REQUIRED_TOTAL_POINTS ? 1 : 0;
 
         // Find existing curriculum (approved or draft) or create new one
@@ -383,7 +381,7 @@ router.put('/classes/:classId/curriculum', async (req: AuthRequest, res: Respons
             .orderBy(desc(classCurricula.version))
             .limit(1);
 
-        let curriculum;
+        let curriculum: (typeof existingCurricula)[number];
         if (existingCurricula.length > 0) {
             // Update existing draft curriculum
             const [updatedCurriculum] = await db.update(classCurricula)
@@ -447,7 +445,7 @@ router.put('/classes/:classId/curriculum', async (req: AuthRequest, res: Respons
         // year/terms follow the payload so courses can be moved between terms.
         if (courses && courses.length > 0) {
             await db.insert(courseInstances).values(
-                courses.map((course: any) => {
+                courses.map((course) => {
                     const existing = assignmentMap.get(course.courseCode);
                     return {
                         curriculumId: curriculum.id,
@@ -616,6 +614,24 @@ router.patch('/classes/:classId/curriculum/status', async (req: AuthRequest, res
     }
 });
 
+// Råformat från Skolverkets programstruktur-svar (syllabus v1)
+interface SkolverketCourseNode {
+    code: string;
+    name?: string;
+    points?: string | number;
+}
+interface SkolverketSubjectNode {
+    name?: string;
+    courses?: SkolverketCourseNode[];
+}
+interface SkolverketProgramStructure {
+    program?: {
+        foundationSubjects?: { subjects?: SkolverketSubjectNode[] };
+        programmeSpecificSubjects?: { subjects?: SkolverketSubjectNode[] };
+        orientations?: { code: string; subjects?: SkolverketSubjectNode[] }[];
+    };
+}
+
 // Helper function to fetch courses from Skolverket API
 async function fetchCoursesFromSkolverket(programCode: string, orientationCode: string): Promise<{
     courseCode: string;
@@ -637,7 +653,7 @@ async function fetchCoursesFromSkolverket(programCode: string, orientationCode: 
             throw new Error(`Failed to fetch program structure: ${response.statusText}`);
         }
 
-        const data: any = await response.json();
+        const data = await response.json() as SkolverketProgramStructure;
         const courses: {
             courseCode: string;
             courseName: string;
@@ -649,7 +665,7 @@ async function fetchCoursesFromSkolverket(programCode: string, orientationCode: 
         }[] = [];
 
         // Helper to add courses from a subject list
-        const addCoursesFromSubjects = (subjects: any[], category: CourseCategory) => {
+        const addCoursesFromSubjects = (subjects: SkolverketSubjectNode[] | undefined, category: CourseCategory) => {
             if (!subjects || !Array.isArray(subjects)) return;
             
             for (const subject of subjects) {
@@ -657,13 +673,13 @@ async function fetchCoursesFromSkolverket(programCode: string, orientationCode: 
                     for (const course of subject.courses) {
                         const courseName = course.name?.startsWith('Nivå ')
                             ? `${subject.name} ${course.name.replace('Nivå ', '')}`
-                            : course.name;
+                            : course.name ?? course.code;
 
                         courses.push({
                             courseCode: course.code,
                             courseName: courseName,
                             subject: subject.name ? String(subject.name).toLowerCase() : null,
-                            points: parseInt(course.points) || 0,
+                            points: parseInt(String(course.points), 10) || 0,
                             category: category,
                             year: 1, // Default to year 1, will be distributed later
                             terms: ['HT', 'VT'], // Default to full year (HT=hösttermin, VT=vårtermin)
@@ -687,7 +703,7 @@ async function fetchCoursesFromSkolverket(programCode: string, orientationCode: 
 
         // 3. Add orientation-specific subjects
         if (data.program?.orientations && Array.isArray(data.program.orientations)) {
-            const orientation = data.program.orientations.find((o: any) => o.code === orientationCode);
+            const orientation = data.program.orientations.find((o) => o.code === orientationCode);
             if (orientation) {
                 addCoursesFromSubjects(orientation.subjects, 'ORIENTATION');
             }
@@ -726,7 +742,7 @@ async function fetchCoursesFromSkolverket(programCode: string, orientationCode: 
 
         // Distribute courses across years based on total points
         // Target: ~833p per year for 2500p total
-        let year1Points = 0, year2Points = 0, year3Points = 0;
+        let year1Points = 0, year2Points = 0;
         const targetPerYear = 833;
 
         // First pass: assign foundation and programme-specific to year 1-2
@@ -744,7 +760,6 @@ async function fetchCoursesFromSkolverket(programCode: string, orientationCode: 
                 } else {
                     course.year = 3;
                     course.terms = ['HT', 'VT'];
-                    year3Points += course.points;
                 }
             }
         }
@@ -759,7 +774,6 @@ async function fetchCoursesFromSkolverket(programCode: string, orientationCode: 
                 } else {
                     course.year = 3;
                     course.terms = ['HT', 'VT'];
-                    year3Points += course.points;
                 }
             }
         }

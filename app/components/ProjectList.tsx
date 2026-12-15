@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Plus, Calendar, Trash2 } from 'lucide-react';
 import type { Project } from '@/app/lib/api/types';
 import {
@@ -38,15 +38,19 @@ export function ProjectList({
   formatDate,
   autoOpenCreate = false
 }: ProjectListProps) {
-  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showCreateModal, setShowCreateModal] = useState(autoOpenCreate);
   const [formData, setFormData] = useState({ name: '', description: '' });
   const [createError, setCreateError] = useState('');
 
-  useEffect(() => {
+  // Öppna dialogen när autoOpenCreate slår om — justeras under render,
+  // inte i en effect (undviker en extra renderingsomgång)
+  const [prevAutoOpenCreate, setPrevAutoOpenCreate] = useState(autoOpenCreate);
+  if (autoOpenCreate !== prevAutoOpenCreate) {
+    setPrevAutoOpenCreate(autoOpenCreate);
     if (autoOpenCreate) {
       setShowCreateModal(true);
     }
-  }, [autoOpenCreate]);
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -55,7 +59,7 @@ export function ProjectList({
       await onCreateProject(formData);
       setShowCreateModal(false);
       setFormData({ name: '', description: '' });
-    } catch (err) {
+    } catch {
       setCreateError('Kunde inte skapa projektet');
     }
   };

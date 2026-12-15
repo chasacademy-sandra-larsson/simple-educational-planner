@@ -9,7 +9,7 @@ import { RegisterRequest, LoginRequest, AuthResponse } from '../types';
 const router = Router();
 
 // Register
-router.post('/register', async (req: Request<{}, {}, RegisterRequest>, res: Response) => {
+router.post('/register', async (req: Request<Record<string, never>, unknown, RegisterRequest>, res: Response) => {
     try {
         const { email, name, password } = req.body;
 
@@ -37,10 +37,11 @@ router.post('/register', async (req: Request<{}, {}, RegisterRequest>, res: Resp
                 passwordHash,
             }).returning();
             console.log('User created successfully:', newUser?.id, newUser?.email);
-        } catch (insertError: any) {
+        } catch (insertError) {
             console.error('Insert error:', insertError);
             // Handle unique constraint violation (email already exists)
-            if (insertError?.code === '23505' || insertError?.message?.includes('unique') || insertError?.message?.includes('duplicate')) {
+            const pgError = insertError as { code?: string; message?: string };
+            if (pgError?.code === '23505' || pgError?.message?.includes('unique') || pgError?.message?.includes('duplicate')) {
                 console.error('User already exists (unique constraint):', email);
                 return res.status(400).json({ error: 'User already exists' });
             }
@@ -77,7 +78,7 @@ router.post('/register', async (req: Request<{}, {}, RegisterRequest>, res: Resp
 });
 
 // Login
-router.post('/login', async (req: Request<{}, {}, LoginRequest>, res: Response) => {
+router.post('/login', async (req: Request<Record<string, never>, unknown, LoginRequest>, res: Response) => {
     try {
         const { email, password } = req.body;
 

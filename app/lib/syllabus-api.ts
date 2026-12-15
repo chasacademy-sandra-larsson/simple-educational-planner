@@ -19,6 +19,23 @@ export interface Orientation {
   programCode: string;
 }
 
+// Råformat från Skolverket-proxyn (/api/skolverket/*)
+interface SkolverketProgramRaw {
+  code: string;
+  name: string;
+  typeOfStudyPath?: string;
+  category?: string;
+  schoolTypes: string[];
+}
+
+interface SkolverketCourseRaw {
+  code: string;
+  name: string;
+  points?: number;
+  category?: string;
+  subjectName?: string;
+}
+
 
 export interface ProgramStructure {
   code: string;
@@ -92,10 +109,10 @@ export async function getPrograms(): Promise<Program[]> {
       return [];
     }
 
-    return programs.map((p: any) => ({
+    return programs.map((p: SkolverketProgramRaw) => ({
       code: p.code,
       name: p.name,
-      typeOfStudyPath: p.typeOfStudyPath || p.category,
+      typeOfStudyPath: p.typeOfStudyPath || p.category || '',
       schoolTypes: p.schoolTypes,
     }));
   } catch (error) {
@@ -118,7 +135,7 @@ export async function getProgramStructure(code: string): Promise<Course[]> {
     const data = await response.json();
 
     // Backend returns array of courses directly
-    return data.map((course: any) => ({
+    return data.map((course: SkolverketCourseRaw) => ({
       courseCode: course.code,
       name: course.name,
       points: course.points || 0,
@@ -255,7 +272,7 @@ export async function getCoursesByOrientation(programCode: string, orientationCo
     const data = await response.json();
 
     // Backend returns array of courses directly with all categories
-    return data.map((course: any) => ({
+    return data.map((course: SkolverketCourseRaw) => ({
       courseCode: course.code,
       name: course.name,
       points: course.points || 0,

@@ -4,7 +4,7 @@ import { Fragment, useState, useEffect } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { api } from '@/app/lib/api';
 import type { Project } from '@/app/lib/api/types';
-import { Check, ChevronDown, FolderOpen, LayoutList, Plus, LogOut, MapPin } from 'lucide-react';
+import { Check, ChevronDown, FolderOpen, LayoutList, Plus, LogOut } from 'lucide-react';
 import {
     Breadcrumb as BreadcrumbNav,
     BreadcrumbList,
@@ -34,21 +34,28 @@ export default function GlobalHeader({ currentProjectId, currentProjectName }: G
     const [projects, setProjects] = useState<Project[]>([]);
 
     useEffect(() => {
-        const currentUser = api.auth.getCurrentUser();
-        setUser(currentUser);
+        let cancelled = false;
 
-        const fetchProjects = async () => {
-            try {
-                const data = await api.projects.getAll();
+        const load = async () => {
+            // localStorage finns först efter hydrering, därför läses användaren här
+            const currentUser = api.auth.getCurrentUser();
+            const data = currentUser
+                ? await api.projects.getAll().catch((err) => {
+                    console.error('Failed to fetch projects:', err);
+                    return null;
+                })
+                : null;
+            if (cancelled) return;
+            setUser(currentUser);
+            if (data) {
                 setProjects(data);
-            } catch (err) {
-                console.error('Failed to fetch projects:', err);
             }
         };
+        load();
 
-        if (currentUser) {
-            fetchProjects();
-        }
+        return () => {
+            cancelled = true;
+        };
     }, []);
 
     const handleLogout = () => {

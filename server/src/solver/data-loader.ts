@@ -55,37 +55,10 @@ interface LoadOptions {
 }
 
 /**
- * Get the specific term for a class based on their start year and the academic year being scheduled
- *
- * Example: Class starts 2026, scheduling for 2026/2027 fall → term1 (year 1 fall)
- *          Class starts 2026, scheduling for 2027/2028 fall → term3 (year 2 fall)
- *          Class starts 2025, scheduling for 2026/2027 fall → term3 (year 2 fall)
- */
-function getTermForClass(classStartYear: number, academicYear: string, termType: 'fall' | 'spring'): string | null {
-    // Parse academic year (e.g., "2026/2027" → 2026)
-    const academicStartYear = parseInt(academicYear.split('/')[0]);
-
-    // Calculate which gymnasium year this class is in during this academic year
-    const gymnasiumYear = academicStartYear - classStartYear + 1;
-
-    // Only valid for years 1-3
-    if (gymnasiumYear < 1 || gymnasiumYear > 3) {
-        return null; // Class hasn't started yet or has graduated
-    }
-
-    // Map to term number
-    // Year 1: term1 (fall), term2 (spring)
-    // Year 2: term3 (fall), term4 (spring)
-    // Year 3: term5 (fall), term6 (spring)
-    const termNumber = (gymnasiumYear - 1) * 2 + (termType === 'fall' ? 1 : 2);
-    return `term${termNumber}`;
-}
-
-/**
  * Load all data required for the solver from the database
  */
 export async function loadSolverData(options: LoadOptions): Promise<SolverInput | null> {
-    const { projectId, academicYear, termType, specificTerm, userId } = options;
+    const { projectId, academicYear, termType, userId } = options;
 
     // 1. Load and verify project ownership
     const [project] = await db.select()

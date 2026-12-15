@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Backend-paketet lintar sig självt: `npm run lint` i server/
+    "server/**",
   ]),
 ]);
 

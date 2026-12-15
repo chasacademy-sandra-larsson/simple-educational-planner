@@ -78,12 +78,12 @@ router.post('/projects/:projectId/service-distributions', async (req: AuthReques
         }
 
         res.status(201).json({ distributions, message: `Created ${distributions.length} service distributions` });
-    } catch (error: any) {
+    } catch (error) {
         console.error('Create service distributions error:', error);
-        const errorMessage = error?.message || 'Failed to create service distributions';
+        const errorMessage = error instanceof Error ? error.message : 'Failed to create service distributions';
         res.status(500).json({ 
             error: errorMessage,
-            details: error?.stack || error
+            details: error instanceof Error ? error.stack : error
         });
     }
 });

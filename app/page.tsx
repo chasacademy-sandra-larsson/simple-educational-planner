@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { api } from '@/app/lib/api';
 import { Calendar, Users, BookOpen, Sparkles, ChevronRight, Clock, CheckCircle, TrendingUp, DoorOpen, ClipboardList } from 'lucide-react';
 
@@ -75,20 +75,14 @@ export default function LandingPage() {
       ];
 
     const router = useRouter();
-    const [mounted, setMounted] = useState(false);
 
     useEffect(() => {
-        setMounted(true);
         // If user is already logged in, redirect to dashboard
         const user = api.auth.getCurrentUser();
         if (user) {
             router.push('/dashboard');
         }
     }, [router]);
-
-    if (!mounted) {
-        return null;
-    }
 
     return (
         <div className="min-h-screen bg-gradient-to-br from-accent via-background to-accent">

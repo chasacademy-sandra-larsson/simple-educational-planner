@@ -38,8 +38,7 @@ export function runPreflight(input: SolverInput): PreflightWarning[] {
     );
     const slotsPerDay = Math.max(1, Math.floor(usableMinPerDay / Math.max(settings.minLessonDuration, 1)));
 
-    // Lookup maps for friendlier error messages
-    const teacherById = new Map(teachers.map(t => [t.id, t]));
+    // Lookup map for friendlier error messages
     const classById = new Map(classes.map(c => [c.id, c]));
 
     // --- Per-course checks ----------------------------------------------------

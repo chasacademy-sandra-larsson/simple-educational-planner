@@ -10,6 +10,55 @@ import { CourseCategory } from '../types';
 const router = Router();
 const BASE_URL = "https://api.skolverket.se/syllabus/v1";
 
+// Råformat från Skolverkets syllabus-API
+interface RawCourse {
+    code: string;
+    name?: string;
+    points?: string | number;
+}
+interface RawSubject {
+    code?: string;
+    name?: string;
+    courses?: RawCourse[];
+}
+interface RawOrientation {
+    code: string;
+    name?: string;
+    subjects?: RawSubject[];
+}
+interface RawProgram {
+    code: string;
+    name?: string;
+    category?: string;
+    orientations?: RawOrientation[];
+    foundationSubjects?: { subjects?: RawSubject[] };
+    programmeSpecificSubjects?: { subjects?: RawSubject[] };
+    specialization?: { subjects?: RawSubject[] };
+    diplomaProject?: { code?: string; name?: string; points?: number };
+    individualOption?: { points?: number };
+}
+interface RawProgramListItem {
+    code: string;
+    name?: string;
+    category?: string;
+    schoolTypes?: string[];
+}
+
+// Förenklade format som proxyn returnerar till frontend
+interface SimplifiedCourse {
+    code: string;
+    name?: string;
+    points: number;
+    category: CourseCategory;
+    subjectCode?: string;
+    subjectName?: string;
+}
+interface SubjectWithCourses {
+    code?: string;
+    name?: string;
+    courses: Omit<SimplifiedCourse, 'subjectCode' | 'subjectName'>[];
+}
+
 // No authentication required - Skolverket data is public
 
 /**
@@ -83,17 +132,17 @@ router.get('/programs', async (req: Request, res: Response) => {
             return res.status(result.status).json({ error: result.message });
         }
         if (result.stale) res.set('X-Skolverket-Cache', 'stale');
-        const data = result.data as any;
+        const data = result.data as { programs?: RawProgramListItem[] } | RawProgramListItem[];
 
         // Extract just the programs array
-        const programs = data.programs || data;
+        const programs = Array.isArray(data) ? data : data.programs;
 
         if (!Array.isArray(programs)) {
             return res.status(500).json({ error: 'Unexpected response format from Skolverket' });
         }
 
         // Return simplified program list
-        const simplifiedPrograms = programs.map((p: any) => ({
+        const simplifiedPrograms = programs.map((p) => ({
             code: p.code,
             name: p.name,
             category: p.category,
@@ -120,7 +169,7 @@ router.get('/programs/:code', async (req: Request, res: Response) => {
             return res.status(result.status).json({ error: result.message });
         }
         if (result.stale) res.set('X-Skolverket-Cache', 'stale');
-        const data = result.data as any;
+        const data = result.data as { program?: RawProgram };
         const program = data.program;
 
         if (!program) {
@@ -128,7 +177,7 @@ router.get('/programs/:code', async (req: Request, res: Response) => {
         }
 
         // Extract orientations
-        const orientations = (program.orientations || []).map((o: any) => ({
+        const orientations = (program.orientations || []).map((o) => ({
             code: o.code,
             name: o.name,
             programCode: code,
@@ -147,7 +196,7 @@ router.get('/programs/:code', async (req: Request, res: Response) => {
         );
 
         // Extract orientation subjects with courses for each orientation
-        const orientationsWithCourses = (program.orientations || []).map((o: any) => ({
+        const orientationsWithCourses = (program.orientations || []).map((o) => ({
             code: o.code,
             name: o.name,
             subjects: extractSubjectsWithCourses(o.subjects || [], 'ORIENTATION'),
@@ -202,7 +251,7 @@ router.get('/programs/:code/orientations', async (req: Request, res: Response) =
             return res.status(result.status).json({ error: result.message });
         }
         if (result.stale) res.set('X-Skolverket-Cache', 'stale');
-        const data = result.data as any;
+        const data = result.data as { program?: RawProgram };
         const program = data.program;
 
         if (!program) {
@@ -210,7 +259,7 @@ router.get('/programs/:code/orientations', async (req: Request, res: Response) =
         }
 
         // Extract orientations
-        const orientations = (program.orientations || []).map((o: any) => ({
+        const orientations = (program.orientations || []).map((o) => ({
             code: o.code,
             name: o.name,
             programCode: code,
@@ -237,14 +286,14 @@ router.get('/programs/:code/courses', async (req: Request, res: Response) => {
             return res.status(result.status).json({ error: result.message });
         }
         if (result.stale) res.set('X-Skolverket-Cache', 'stale');
-        const data = result.data as any;
+        const data = result.data as { program?: RawProgram };
         const program = data.program;
 
         if (!program) {
             return res.status(404).json({ error: 'Program not found' });
         }
 
-        const courses: any[] = [];
+        const courses: SimplifiedCourse[] = [];
 
         // Add foundational subjects
         addCoursesFromSubjects(
@@ -262,7 +311,7 @@ router.get('/programs/:code/courses', async (req: Request, res: Response) => {
 
         // Add orientation subjects if orientation is specified
         if (orientationCode && program.orientations) {
-            const orientation = program.orientations.find((o: any) => o.code === orientationCode);
+            const orientation = program.orientations.find((o) => o.code === orientationCode);
             if (orientation) {
                 addCoursesFromSubjects(
                     orientation.subjects || [],
@@ -289,20 +338,20 @@ router.get('/programs/:code/courses', async (req: Request, res: Response) => {
 /**
  * Helper function to extract subjects with their courses
  */
-function extractSubjectsWithCourses(subjects: any[], category: CourseCategory): any[] {
-    const result: any[] = [];
+function extractSubjectsWithCourses(subjects: RawSubject[], category: CourseCategory): SubjectWithCourses[] {
+    const result: SubjectWithCourses[] = [];
 
     for (const subject of subjects) {
         if (subject.courses && Array.isArray(subject.courses)) {
             const subjectData = {
                 code: subject.code,
                 name: subject.name,
-                courses: subject.courses.map((course: any) => ({
+                courses: subject.courses.map((course) => ({
                     code: course.code,
                     name: course.name?.startsWith('Nivå ')
                         ? `${subject.name} ${course.name.replace('Nivå ', '')}`
                         : course.name,
-                    points: parseInt(course.points) || 0,
+                    points: parseInt(String(course.points), 10) || 0,
                     category,
                 })),
             };
@@ -316,7 +365,7 @@ function extractSubjectsWithCourses(subjects: any[], category: CourseCategory): 
 /**
  * Helper function to add courses from subjects array
  */
-function addCoursesFromSubjects(subjects: any[], category: CourseCategory, courses: any[]): void {
+function addCoursesFromSubjects(subjects: RawSubject[], category: CourseCategory, courses: SimplifiedCourse[]): void {
     for (const subject of subjects) {
         if (subject.courses && Array.isArray(subject.courses)) {
             for (const course of subject.courses) {
@@ -327,7 +376,7 @@ function addCoursesFromSubjects(subjects: any[], category: CourseCategory, cours
                 courses.push({
                     code: course.code,
                     name: courseName,
-                    points: parseInt(course.points) || 0,
+                    points: parseInt(String(course.points), 10) || 0,
                     category,
                     subjectCode: subject.code,
                     subjectName: subject.name,

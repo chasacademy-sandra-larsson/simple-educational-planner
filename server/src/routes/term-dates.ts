@@ -134,7 +134,7 @@ router.post('/projects/:projectId/term-dates', async (req: AuthRequest, res: Res
         }).returning();
 
         res.status(201).json(newTermDates);
-    } catch (error: any) {
+    } catch (error) {
         console.error('Create term dates error:', error);
         res.status(500).json({ error: 'Failed to create term dates' });
     }
@@ -182,9 +182,9 @@ router.put('/term-dates/:id', async (req: AuthRequest, res: Response) => {
             .returning();
 
         res.json(updatedTermDates);
-    } catch (error: any) {
+    } catch (error) {
         console.error('Update term dates error:', error);
-        if (error.code === '23505') {
+        if ((error as { code?: string }).code === '23505') {
             return res.status(409).json({ error: 'Term dates already exist for this academic year and gymnasium year' });
         }
         res.status(500).json({ error: 'Failed to update term dates' });

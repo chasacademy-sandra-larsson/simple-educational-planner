@@ -133,7 +133,7 @@ export default function CourseSummary({ programCode, orientationCode }: CourseSu
 
             {/* Info Note */}
             <div className="text-xs text-muted-foreground italic">
-                Note: After creating the class, you'll be able to assign these courses to Year 1, 2, or 3 using the course planner.
+                Obs: När klassen är skapad fördelar du kurserna på terminer i kursplaneringen.
             </div>
         </div>
     );

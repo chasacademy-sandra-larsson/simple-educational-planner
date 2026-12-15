@@ -14,6 +14,8 @@ import {
     CurriculumStatus,
     Teacher,
     CreateTeacherRequest,
+    ServiceDistribution,
+    CourseInstance,
     Room,
     CreateRoomRequest,
     TermDates,
@@ -261,29 +263,29 @@ export const roomsApi = {
 
 // Service Distributions API
 export const serviceDistributionsApi = {
-    async createForAllTeachers(projectId: string, academicYear: string, servicePoints: number = 600): Promise<{ distributions: any[], message: string }> {
-        return fetchWithAuth<{ distributions: any[], message: string }>(`/api/projects/${projectId}/service-distributions`, {
+    async createForAllTeachers(projectId: string, academicYear: string, servicePoints: number = 600): Promise<{ distributions: ServiceDistribution[], message: string }> {
+        return fetchWithAuth<{ distributions: ServiceDistribution[], message: string }>(`/api/projects/${projectId}/service-distributions`, {
             method: 'POST',
             body: JSON.stringify({ academicYear, servicePoints }),
         });
     },
 
-    async update(projectId: string, distributionId: string, courseInstanceIds: string[]): Promise<any> {
-        return fetchWithAuth<any>(`/api/projects/${projectId}/service-distributions/${distributionId}`, {
+    async update(projectId: string, distributionId: string, courseInstanceIds: string[]): Promise<ServiceDistribution> {
+        return fetchWithAuth<ServiceDistribution>(`/api/projects/${projectId}/service-distributions/${distributionId}`, {
             method: 'PUT',
             body: JSON.stringify({ courseInstanceIds }),
         });
     },
 
-    async getAll(projectId: string, academicYear?: string): Promise<any[]> {
+    async getAll(projectId: string, academicYear?: string): Promise<ServiceDistribution[]> {
         const url = academicYear
             ? `/api/projects/${projectId}/service-distributions?academicYear=${academicYear}`
             : `/api/projects/${projectId}/service-distributions`;
-        return fetchWithAuth<any[]>(url);
+        return fetchWithAuth<ServiceDistribution[]>(url);
     },
 
-    async assignTeacherToCourse(projectId: string, courseInstanceId: string, teacherId: string | null): Promise<any> {
-        return fetchWithAuth<any>(`/api/projects/${projectId}/course-instances/${courseInstanceId}/teacher`, {
+    async assignTeacherToCourse(projectId: string, courseInstanceId: string, teacherId: string | null): Promise<CourseInstance> {
+        return fetchWithAuth<CourseInstance>(`/api/projects/${projectId}/course-instances/${courseInstanceId}/teacher`, {
             method: 'PUT',
             body: JSON.stringify({ teacherId }),
         });

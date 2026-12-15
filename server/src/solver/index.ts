@@ -9,7 +9,6 @@ import * as fs from 'fs';
 import {
     SolverInput,
     SolverResult,
-    ScheduledLessonResult,
 } from './types';
 import { loadSolverData, getAvailableAcademicYears } from './data-loader';
 import { runPreflight } from './preflight';
