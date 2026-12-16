@@ -70,6 +70,9 @@ export interface SolverInput {
     rooms: SolverRoom[];
     settings: SolverProjectSettings;
     timeLimitSeconds?: number; // Solver time limit per run (default 120)
+    // Lärare som är tilldelade kurser i läsåret men saknar tjänstefördelning.
+    // Enbart för preflight (TEACHER_NO_SERVICE_POINTS); Python-solvern läser inte fältet.
+    teachersMissingServicePoints?: { id: string; name: string }[];
 }
 
 // Output types

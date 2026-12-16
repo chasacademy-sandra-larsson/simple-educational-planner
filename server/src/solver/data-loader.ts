@@ -289,9 +289,20 @@ export async function loadSolverData(options: LoadOptions): Promise<SolverInput 
     const distributionByTeacher = new Map(distributions.map(d => [d.teacherId, d]));
 
     const solverTeachers: SolverTeacher[] = [];
+    // Lärare som undervisar i läsåret men saknar tjänstegrad: utan den vet
+    // solvern inget om lediga dagar (ADR-0002), så preflight måste flagga dem.
+    const teachersMissingServicePoints: { id: string; name: string }[] = [];
+    const assignedTeacherIds = new Set(
+        solverCourses.map(c => c.teacherId).filter((id): id is string => !!id)
+    );
     for (const t of teachersData) {
         const dist = distributionByTeacher.get(t.id);
-        if (!dist || dist.servicePoints <= 0) continue;
+        if (!dist || dist.servicePoints <= 0) {
+            if (assignedTeacherIds.has(t.id)) {
+                teachersMissingServicePoints.push({ id: t.id, name: t.name });
+            }
+            continue;
+        }
         solverTeachers.push({
             id: t.id,
             name: t.name,
@@ -322,6 +333,7 @@ export async function loadSolverData(options: LoadOptions): Promise<SolverInput 
         teachers: solverTeachers,
         rooms: solverRooms,
         settings,
+        teachersMissingServicePoints,
     };
 }
 

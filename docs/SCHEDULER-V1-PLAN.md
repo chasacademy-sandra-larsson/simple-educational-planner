@@ -83,6 +83,7 @@ Aritmetiska checks som körs *innan* solvern startas. Resultatet visas som varni
 - Per kursinstans: avrundnings-diff ≤ 5 min/vecka?
 - Per kursinstans: `teacherId` är satt (annars är kursen inte redo)?
 - Per kursinstans: `lessonsPerWeek = 0` — varning "Kursen schemaläggs inte; justera `lessonDuration` eller `lessonsPerWeek`".
+- Per tilldelad lärare: tjänstefördelning finns för läsåret (`TEACHER_NO_SERVICE_POINTS`, error). Data-loadern släpper bara in lärare med tjänstepoäng > 0 i solvern, så en tilldelad lärare utan tjänstegrad skulle annars schemaläggas tyst utan lediga-dagar-regeln (ADR-0002). Tillagd 2026-12-16 efter eval-fyndet i `fragvis-rektor`: agenten frågade aldrig om tjänstegrad eftersom preflight — dess deterministiska "vad saknas"-källa — inte flaggade luckan.
 
 ## Schema-livscykel ([ADR-0008](./adr/0008-schedule-lifecycle.md))
 

@@ -22,7 +22,7 @@ och rektorn med `REKTOR_MODEL`. Ett id med `/` går via OpenRouter (kräver
 
 ```bash
 ASSISTANT_MODEL=claude-sonnet-5-5 npm run evals:intake        # billigare Anthropic
-ASSISTANT_MODEL=google/gemini-2.5-flash npm run evals:intake  # via OpenRouter
+ASSISTANT_MODEL=google/gemini-3.8-flash npm run evals:intake  # via OpenRouter
 ```
 
 Det gör modelljämförelser till ett kommando — samma svit, samma facit, olika

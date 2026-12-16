@@ -101,6 +101,19 @@ export function runPreflight(input: SolverInput): PreflightWarning[] {
         }
     }
 
+    // --- Tilldelad lärare utan tjänstegrad -------------------------------------
+    // Data-loadern släpper bara in lärare med tjänstefördelning > 0 i solvern.
+    // En tilldelad lärare utan tjänstegrad skulle därför schemaläggas utan
+    // lediga-dagar-regeln (ADR-0002) — det måste stoppas här.
+    for (const t of input.teachersMissingServicePoints ?? []) {
+        warnings.push({
+            severity: 'error',
+            type: 'TEACHER_NO_SERVICE_POINTS',
+            message: `${t.name}: är tilldelad kurser i läsåret men saknar tjänstegrad. Sätt tjänstepoäng (t.ex. 600 för heltid) så att lediga dagar kan beräknas.`,
+            teacherId: t.id,
+        });
+    }
+
     // --- Per-teacher workload check ------------------------------------------
     const lessonsPerTeacher = new Map<string, number>();
     for (const c of courses) {
