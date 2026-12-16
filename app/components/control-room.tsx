@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, type CSSProperties } from 'react';
 import type {
     ProjectWithDetails,
     Teacher,
@@ -77,23 +77,33 @@ function formatTime(timeStr: string): string {
     return timeStr.substring(0, 5);
 }
 
-// Consistent per-course color from a small palette
-const COURSE_COLORS = [
-    'bg-chart-1/15 border-chart-1',
-    'bg-chart-2/15 border-chart-2',
-    'bg-chart-3/15 border-chart-3',
-    'bg-chart-4/15 border-chart-4',
-    'bg-chart-5/15 border-chart-5',
-    'bg-primary/10 border-primary',
-    'bg-accent border-accent-foreground/40',
-    'bg-muted border-border',
+// Lektioner färgas per ämne — chart-skalan är hela blåfamiljen och gjorde
+// alla kurser likadana. Kursodens tre första tecken är Skolverkets ämneskod
+// (MATMAT01b → MAT, SVESVE01 → SVE), och kulörerna är samma sex som
+// kursplaneringen använder, så appen talar ett färgspråk.
+const LESSON_HUES = [
+    'var(--cat-foundational)',
+    'var(--cat-programme)',
+    'var(--cat-orientation)',
+    'var(--cat-specialization)',
+    'var(--cat-individual)',
+    'var(--cat-diploma)',
 ];
-function getCourseColor(courseCode: string): string {
+function lessonHue(courseCode: string): string {
+    const subjectCode = courseCode.slice(0, 3) || courseCode;
     let hash = 0;
-    for (let i = 0; i < courseCode.length; i++) {
-        hash = courseCode.charCodeAt(i) + ((hash << 5) - hash);
+    for (let i = 0; i < subjectCode.length; i++) {
+        hash = subjectCode.charCodeAt(i) + ((hash << 5) - hash);
     }
-    return COURSE_COLORS[Math.abs(hash) % COURSE_COLORS.length];
+    return LESSON_HUES[Math.abs(hash) % LESSON_HUES.length];
+}
+function lessonBlockStyle(courseCode: string): CSSProperties {
+    const hue = lessonHue(courseCode);
+    return {
+        background: `color-mix(in srgb, ${hue} var(--category-tint), var(--card))`,
+        borderColor: `color-mix(in srgb, ${hue} 40%, var(--border))`,
+        borderLeftColor: hue,
+    };
 }
 
 interface Gap {
@@ -376,6 +386,11 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
     const preflightErrors = preflightWarnings.filter(w => w.severity === 'error');
     const preflightSoft = preflightWarnings.filter(w => w.severity !== 'error');
 
+    const lunchWindow = useMemo(() => ({
+        startMinutes: toMinutes(project.earliestLunchTime || '11:30:00'),
+        endMinutes: toMinutes(project.latestLunchTime || '13:30:00'),
+    }), [project.earliestLunchTime, project.latestLunchTime]);
+
     // --- render ---------------------------------------------------------------
 
     if (loading) {
@@ -489,9 +504,9 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
 
                 {/* Vänsterrail: resurser */}
                 <div className="space-y-4">
-                    <div className="rounded-xl border border-border bg-card overflow-hidden">
+                    <div className="rounded-xl bg-card overflow-hidden">
                         <div className="px-3 py-2 border-b border-border flex items-center justify-between">
-                            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                            <h3 className="text-xs font-medium text-muted-foreground">
                                 {viewMode === 'class' ? 'Klasser' : 'Lärare'}
                             </h3>
                             <span className="text-xs text-muted-foreground">
@@ -527,9 +542,9 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
                         </div>
                     </div>
 
-                    <div className="rounded-xl border border-border bg-card overflow-hidden">
+                    <div className="rounded-xl bg-card overflow-hidden">
                         <div className="px-3 py-2 border-b border-border flex items-center justify-between">
-                            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Salar</h3>
+                            <h3 className="text-xs font-medium text-muted-foreground">Salar</h3>
                             <span className="text-xs text-muted-foreground">{rooms.length}</span>
                         </div>
                         <div className="p-2.5 space-y-1.5 max-h-48 overflow-y-auto">
@@ -549,42 +564,42 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
                         </div>
                     </div>
 
-                    <div className="rounded-xl border border-border bg-card overflow-hidden">
+                    <div className="rounded-xl bg-card overflow-hidden">
                         <div className="px-3 py-2 border-b border-border">
-                            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Hantera</h3>
+                            <h3 className="text-xs font-medium text-muted-foreground">Hantera</h3>
                         </div>
                         <div className="p-1.5 space-y-0.5">
                             <button
                                 onClick={() => setOpenPanel('assistant')}
-                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm text-foreground hover:bg-muted transition-colors"
+                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm text-left text-foreground hover:bg-muted transition-colors"
                             >
                                 <Sparkles className="w-4 h-4 text-muted-foreground" />
                                 AI-assistent (intag)
                             </button>
                             <button
                                 onClick={() => setOpenPanel('teachers')}
-                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm text-foreground hover:bg-muted transition-colors"
+                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm text-left text-foreground hover:bg-muted transition-colors"
                             >
                                 <Users className="w-4 h-4 text-muted-foreground" />
                                 Lärare & tjänstefördelning
                             </button>
                             <button
                                 onClick={() => setOpenPanel('rooms')}
-                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm text-foreground hover:bg-muted transition-colors"
+                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm text-left text-foreground hover:bg-muted transition-colors"
                             >
                                 <DoorOpen className="w-4 h-4 text-muted-foreground" />
                                 Salar
                             </button>
                             <button
                                 onClick={() => setOpenPanel('settings')}
-                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm text-foreground hover:bg-muted transition-colors"
+                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm text-left text-foreground hover:bg-muted transition-colors"
                             >
                                 <Settings className="w-4 h-4 text-muted-foreground" />
                                 Inställningar
                             </button>
                             <button
                                 onClick={() => setOpenPanel('workload')}
-                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm text-foreground hover:bg-muted transition-colors"
+                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm text-left text-foreground hover:bg-muted transition-colors"
                             >
                                 <Calculator className="w-4 h-4 text-muted-foreground" />
                                 Underlag (min/vecka)
@@ -614,24 +629,32 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
                     {loadingLessons ? (
                         <div className="p-4"><Skeleton className="h-96 w-full" /></div>
                     ) : !selectedSchedule ? (
-                        <div className="p-12 text-center text-muted-foreground">
-                            <p className="font-medium mb-1">Inget schema för {selectedYear || '—'} {selectedTerm === 'fall' ? 'HT' : 'VT'}</p>
-                            <p className="text-sm">Klicka på &quot;Generera schema&quot; för att skapa ett utkast.</p>
+                        <div className="p-12 text-center">
+                            <p className="font-medium text-foreground mb-1">
+                                Inget schema för {selectedYear || '—'} {selectedTerm === 'fall' ? 'HT' : 'VT'} ännu
+                            </p>
+                            <p className="text-sm text-muted-foreground mb-4">
+                                Solvern placerar lektionerna utifrån klasser, lärare och salar.
+                            </p>
+                            <Button onClick={handleGenerate} disabled={generating || !selectedYear} className="gap-2">
+                                <Zap className="w-4 h-4" /> Generera schema
+                            </Button>
                         </div>
                     ) : (
                         <WeeklyGrid
                             lessons={entityLessons}
                             gaps={viewMode === 'class' ? selectedClassGaps.gaps : []}
                             viewMode={viewMode}
+                            lunchWindow={lunchWindow}
                         />
                     )}
                 </div>
 
                 {/* Högerrail: status + preflight */}
                 <div className="space-y-4">
-                    <div className="rounded-xl border border-border bg-card overflow-hidden">
+                    <div className="rounded-xl bg-card overflow-hidden">
                         <div className="px-3 py-2 border-b border-border">
-                            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Aktuellt schema</h3>
+                            <h3 className="text-xs font-medium text-muted-foreground">Aktuellt schema</h3>
                         </div>
                         {selectedSchedule ? (
                             <div className="p-3 space-y-3">
@@ -665,9 +688,9 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
                         )}
                     </div>
 
-                    <div className="rounded-xl border border-border bg-card overflow-hidden">
+                    <div className="rounded-xl bg-card overflow-hidden">
                         <div className="px-3 py-2 border-b border-border flex items-center justify-between">
-                            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Preflight</h3>
+                            <h3 className="text-xs font-medium text-muted-foreground">Preflight</h3>
                             {preflightWarnings.length > 0 && (
                                 <span className="text-xs text-muted-foreground">{preflightWarnings.length}</span>
                             )}
@@ -691,9 +714,9 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
                     </div>
 
                     {termSchedules.length > 1 && (
-                        <div className="rounded-xl border border-border bg-card overflow-hidden">
+                        <div className="rounded-xl bg-card overflow-hidden">
                             <div className="px-3 py-2 border-b border-border">
-                                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Historik</h3>
+                                <h3 className="text-xs font-medium text-muted-foreground">Historik</h3>
                             </div>
                             <div className="p-1.5 space-y-0.5 max-h-56 overflow-y-auto">
                                 {termSchedules.map(s => (
@@ -785,6 +808,7 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
                                 lessons={entityLessons}
                                 gaps={viewMode === 'class' ? selectedClassGaps.gaps : []}
                                 viewMode={viewMode}
+                                lunchWindow={lunchWindow}
                             />
                         ) : (
                             <p className="p-12 text-center text-muted-foreground">Inget schema valt.</p>
@@ -867,10 +891,14 @@ function WeeklyGrid({
     lessons,
     gaps,
     viewMode,
+    lunchWindow,
 }: {
     lessons: ScheduledLesson[];
     gaps: Gap[];
     viewMode: 'class' | 'teacher';
+    // Lunchfönstret är en hård constraint i solvern — schemaläggaren ska se
+    // ramen hon planerar inom, inte bara resultatet av den.
+    lunchWindow?: { startMinutes: number; endMinutes: number };
 }) {
     // Time range: fit lessons, minimum 08–16
     let startHour = 8;
@@ -893,7 +921,7 @@ function WeeklyGrid({
         <div className="overflow-x-auto">
             <div className="min-w-[560px]">
                 {/* Header */}
-                <div className="grid grid-cols-[48px_repeat(5,1fr)] border-b border-border">
+                <div className="grid grid-cols-[48px_repeat(5,1fr)] border-b border-border sticky top-0 bg-card z-10">
                     <div />
                     {[1, 2, 3, 4, 5].map(day => (
                         <div key={day} className="py-2 text-center text-xs font-semibold text-muted-foreground">
@@ -914,6 +942,14 @@ function WeeklyGrid({
                                 {hour.toString().padStart(2, '0')}:00
                             </span>
                         ))}
+                        {lunchWindow && (
+                            <span
+                                className="absolute right-1.5 text-[9px] text-muted-foreground/80 italic"
+                                style={{ top: `${toY(lunchWindow.startMinutes) + 3}px` }}
+                            >
+                                lunch
+                            </span>
+                        )}
                     </div>
 
                     {[1, 2, 3, 4, 5].map(day => (
@@ -930,14 +966,29 @@ function WeeklyGrid({
                                 />
                             ))}
 
-                            {/* Håltids-markörer */}
+                            {/* Lunchfönstret som stilla band bakom lektionerna */}
+                            {lunchWindow && (
+                                <div
+                                    className="absolute left-0 right-0 bg-muted/50 border-y border-border/60 pointer-events-none"
+                                    style={{
+                                        top: `${toY(lunchWindow.startMinutes)}px`,
+                                        height: `${(lunchWindow.endMinutes - lunchWindow.startMinutes) * PX_PER_MIN}px`,
+                                    }}
+                                />
+                            )}
+
+                            {/* Håltids-markörer: randig tom yta = slösad tid */}
                             {gaps.filter(g => g.day === day).map((g, i) => (
                                 <div
                                     key={`gap-${i}`}
-                                    className="absolute left-1.5 right-1.5 rounded border border-dashed border-destructive/50 bg-destructive/5 flex items-center justify-center"
-                                    style={{ top: `${toY(g.startMinutes) + 2}px`, height: `${g.durationMinutes * PX_PER_MIN - 4}px` }}
+                                    className="absolute left-1.5 right-1.5 rounded border border-dashed border-destructive/50 flex items-center justify-center"
+                                    style={{
+                                        top: `${toY(g.startMinutes) + 2}px`,
+                                        height: `${g.durationMinutes * PX_PER_MIN - 4}px`,
+                                        background: 'repeating-linear-gradient(135deg, transparent, transparent 5px, color-mix(in srgb, var(--destructive) 8%, transparent) 5px, color-mix(in srgb, var(--destructive) 8%, transparent) 10px)',
+                                    }}
                                 >
-                                    <span className="text-[10px] font-medium text-destructive tabular-nums">
+                                    <span className="text-[10px] font-medium text-destructive tabular-nums bg-card/80 px-1 rounded">
                                         hål {g.durationMinutes} min
                                     </span>
                                 </div>
@@ -950,8 +1001,8 @@ function WeeklyGrid({
                                 return (
                                     <div
                                         key={`${lesson.id}-${idx}`}
-                                        className={`absolute left-1 right-1 rounded border-l-2 border p-1 overflow-hidden ${getCourseColor(lesson.courseCode || '')}`}
-                                        style={{ top: `${top}px`, height: `${height - 2}px` }}
+                                        className="absolute left-1 right-1 rounded border border-l-[3px] p-1 overflow-hidden"
+                                        style={{ top: `${top}px`, height: `${height - 2}px`, ...lessonBlockStyle(lesson.courseCode || '') }}
                                         title={`${lesson.courseName}\n${formatTime(lesson.startTime)}–${formatTime(lesson.endTime)}\n${lesson.teacherName || 'Ingen lärare'} · ${lesson.roomNumber || 'Inget rum'}`}
                                     >
                                         <div className="text-xs font-medium text-foreground truncate leading-tight">
