@@ -240,12 +240,19 @@ export interface InitializeCurriculaResult {
 }
 
 /**
- * Initiera kursplaner från Skolverkets programstruktur för alla klasser som
- * saknar en komplett kursplan (färre än 20 kurser eller inte 2500 poäng).
+ * Initiera kursplaner från Skolverkets programstruktur.
+ * Default (UI-knappen): alla klasser utan komplett kursplan (färre än 20
+ * kurser eller inte 2500 poäng) — ett uttryckligt användarval.
+ * onlyEmptyClasses (agenten): bara klasser som helt saknar kurser, så att
+ * ett medvetet kurerat kursutbud aldrig skrivs över autonomt (eval-fynd:
+ * agenten ersatte seedade kursplaner och tappade en tilldelning på vägen).
  * Bevarar lärar-/saltilldelningar på kurser som redan fanns.
  * Anroparen ansvarar för ägarskapskontrollen av projektet.
  */
-export async function initializeCurricula(projectId: string): Promise<InitializeCurriculaResult> {
+export async function initializeCurricula(
+    projectId: string,
+    opts: { onlyEmptyClasses?: boolean } = {},
+): Promise<InitializeCurriculaResult> {
     // Get all classes for this project
     const classes = await db.select()
         .from(projectClasses)
@@ -284,6 +291,7 @@ export async function initializeCurricula(projectId: string): Promise<Initialize
         const curriculum = curriculaByClass.get(cls.id);
         if (!curriculum) return true;
         const instanceCount = instancesByCurriculum.get(curriculum.id) || 0;
+        if (opts.onlyEmptyClasses) return instanceCount === 0;
         // Re-initialize if fewer than 20 courses OR if total points is not 2500
         return instanceCount < MIN_COURSES_FOR_COMPLETE || curriculum.totalPoints !== REQUIRED_TOTAL_POINTS;
     });

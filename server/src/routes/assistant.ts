@@ -23,6 +23,7 @@ import {
     scheduledLessons,
     agentWrites,
     termDates,
+    assistantChats,
 } from '../db/schema';
 import { eq, and } from 'drizzle-orm';
 import { authMiddleware, AuthRequest } from '../middleware/auth';
@@ -52,7 +53,7 @@ Din roll är orkestrerare, inte orakel:
 
 Intagsordning — guida användaren genom stegen i den här ordningen, och börja där första luckan finns (kolla läget med list-verktygen):
 1. Klasser: klasskod, program (grunda programkoden i list_programs — gissa aldrig koder), ev. inriktning och startår. Saknas klasser är det alltid första steget.
-2. Kursplaner: kör initialize_curricula så varje klass får programmets kurser från Skolverket, fördelade över årskurser mot 2500 poäng. Finjustering av terminsfördelningen gör användaren i kursplaneringsvyn.
+2. Kursplaner: för klasser som saknar kurser, kör initialize_curricula så de får programmets kurser från Skolverket. Klasser som redan har kurser rör du inte — deras kursutbud är ett medvetet val.
 3. Termindatum: fråga efter höst- och vårterminens start- och slutdatum och sätt dem med set_term_dates — utan dem kan inga lektioner per vecka beräknas.
 4. Lärare och deras tjänstegrad (set_service_points).
 5. Kurstilldelning: vem undervisar vilken kurs (assign_course_teacher).
@@ -228,12 +229,12 @@ function buildTools(projectId: string, userId: string) {
         }),
 
         initialize_curricula: tool({
-            description: 'Initiera kursplaner från Skolverkets programstruktur för alla klasser som saknar komplett kursplan (ger varje klass programmets kurser fördelade över årskurser mot 2500 poäng). Kör efter att klasser lagts till. Befintliga lärar-/saltilldelningar bevaras.',
+            description: 'Ge klasser som helt saknar kurser sin kursplan från Skolverkets programstruktur (programmets kurser fördelade över årskurser mot 2500 poäng). Kör efter att nya klasser lagts till. Klasser som redan har kurser lämnas orörda — ett befintligt kursutbud är ett medvetet val som bara användaren ändrar (i kursplaneringsvyn).',
             inputSchema: z.object({
                 source: sourceParam,
             }),
             execute: async ({ source }) => {
-                const result = await initializeCurricula(projectId);
+                const result = await initializeCurricula(projectId, { onlyEmptyClasses: true });
                 if (result.initialized > 0) {
                     await logWrite(projectId, 'initialize_curricula',
                         `curricula:${result.results.filter(r => r.success).map(r => r.classCode).join(',')}`,
@@ -569,6 +570,22 @@ router.post('/projects/:projectId/assistant', async (req: AuthRequest, res: Resp
         });
 
         result.pipeUIMessageStreamToResponse(res, {
+            // Persistens: onEnd får hela den uppdaterade meddelandelistan
+            // (inklusive verktygsanropen) när streamen är klar.
+            originalMessages: messages,
+            onEnd: async ({ messages: updated }) => {
+                try {
+                    await db.insert(assistantChats)
+                        .values({ projectId, messages: updated, updatedAt: new Date() })
+                        .onConflictDoUpdate({
+                            target: assistantChats.projectId,
+                            set: { messages: updated, updatedAt: new Date() },
+                        });
+                } catch (err) {
+                    // Chatten är UX-minne — ett misslyckat spar ska inte fälla svaret
+                    console.error('[Assistant] Kunde inte spara chatthistoriken:', err);
+                }
+            },
             onError: (error) => {
                 console.error('[Assistant] Stream error:', error);
                 return 'Ett fel uppstod i assistenten. Försök igen.';
@@ -579,6 +596,37 @@ router.post('/projects/:projectId/assistant', async (req: AuthRequest, res: Resp
         if (!res.headersSent) {
             res.status(500).json({ error: 'Assistant request failed' });
         }
+    }
+});
+
+// GET /projects/:projectId/assistant/messages — sparad chatthistorik
+router.get('/projects/:projectId/assistant/messages', async (req: AuthRequest, res: Response) => {
+    try {
+        const project = await ownedProject(req.params.projectId, req.userId!);
+        if (!project) return res.status(404).json({ error: 'Project not found' });
+
+        const chat = await db.query.assistantChats.findFirst({
+            where: eq(assistantChats.projectId, req.params.projectId),
+        });
+        res.json({ messages: chat?.messages ?? [] });
+    } catch (error) {
+        console.error('Assistant messages error:', error);
+        res.status(500).json({ error: 'Failed to load chat history' });
+    }
+});
+
+// DELETE /projects/:projectId/assistant/messages — börja om konversationen
+// (grunddatan och proveniensloggen påverkas inte)
+router.delete('/projects/:projectId/assistant/messages', async (req: AuthRequest, res: Response) => {
+    try {
+        const project = await ownedProject(req.params.projectId, req.userId!);
+        if (!project) return res.status(404).json({ error: 'Project not found' });
+
+        await db.delete(assistantChats).where(eq(assistantChats.projectId, req.params.projectId));
+        res.json({ message: 'Chatthistoriken rensad' });
+    } catch (error) {
+        console.error('Assistant clear error:', error);
+        res.status(500).json({ error: 'Failed to clear chat history' });
     }
 });
 
