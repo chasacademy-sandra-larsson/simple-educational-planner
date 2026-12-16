@@ -325,6 +325,15 @@ export const agentWritesRelations = relations(agentWrites, ({ one }) => ({
     }),
 }));
 
+// Chatthistorik för intags-agenten — UX-minne, inte sanningskälla (det är agent_writes).
+// En konversation per projekt; hela meddelandelistan (AI SDK:s UIMessage[]) som JSONB,
+// eftersom den alltid läses och skrivs i sin helhet (jfr JSONB-VS-NORMALIZED-EXPLANATION.md).
+export const assistantChats = pgTable('assistant_chats', {
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }).primaryKey(),
+    messages: jsonb('messages').notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
 // Generation jobs - status for asynchronous schedule generation (ADR-0012, Övning 5).
 // Statusen sparas här (inte i kön): frontend måste kunna visa "Generering pågår"
 // även efter en omladdning, och ett hämtat kömeddelande går inte att slå upp.

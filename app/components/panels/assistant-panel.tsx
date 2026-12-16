@@ -1,11 +1,11 @@
 "use client";
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import type { UIMessage } from 'ai';
 import { Button } from '@/components/ui/button';
-import { Loader2, Paperclip, Send, Wrench, X } from 'lucide-react';
+import { Loader2, Paperclip, RotateCcw, Send, Wrench, X } from 'lucide-react';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -127,6 +127,37 @@ function MessageBubble({ message }: { message: UIMessage }) {
 }
 
 export default function AssistantPanel({ projectId, onDataChanged }: AssistantPanelProps) {
+    // Persistens: historiken hämtas innan chatten monteras — useChat tar
+    // startmeddelanden bara vid init, så komponenten kan inte byta i efterhand.
+    const [initialMessages, setInitialMessages] = useState<UIMessage[] | null>(null);
+
+    useEffect(() => {
+        let cancelled = false;
+        fetch(`${API_BASE_URL}/api/projects/${projectId}/assistant/messages`, { headers: authHeaders() })
+            .then(r => (r.ok ? r.json() : { messages: [] }))
+            .then(d => { if (!cancelled) setInitialMessages(d.messages ?? []); })
+            .catch(() => { if (!cancelled) setInitialMessages([]); });
+        return () => { cancelled = true; };
+    }, [projectId]);
+
+    if (initialMessages === null) {
+        return (
+            <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="w-4 h-4 animate-spin" /> Hämtar konversationen…
+            </div>
+        );
+    }
+    return (
+        <AssistantChat
+            key={projectId}
+            projectId={projectId}
+            initialMessages={initialMessages}
+            onDataChanged={onDataChanged}
+        />
+    );
+}
+
+function AssistantChat({ projectId, initialMessages, onDataChanged }: AssistantPanelProps & { initialMessages: UIMessage[] }) {
     const [input, setInput] = useState('');
     const [pendingFiles, setPendingFiles] = useState<ParsedFile[]>([]);
     const [uploading, setUploading] = useState(false);
@@ -134,7 +165,9 @@ export default function AssistantPanel({ projectId, onDataChanged }: AssistantPa
     const fileInputRef = useRef<HTMLInputElement>(null);
     const scrollRef = useRef<HTMLDivElement>(null);
 
-    const { messages, sendMessage, status, error } = useChat({
+    const { messages, sendMessage, setMessages, status, error } = useChat({
+        id: projectId,
+        messages: initialMessages,
         transport: new DefaultChatTransport({
             api: `${API_BASE_URL}/api/projects/${projectId}/assistant`,
             headers: () => authHeaders(),
@@ -197,8 +230,33 @@ export default function AssistantPanel({ projectId, onDataChanged }: AssistantPa
         setPendingFiles([]);
     };
 
+    const handleClearChat = async () => {
+        if (!window.confirm('Börja om konversationen? Inmatad grunddata och proveniensloggen påverkas inte.')) return;
+        try {
+            await fetch(`${API_BASE_URL}/api/projects/${projectId}/assistant/messages`, {
+                method: 'DELETE',
+                headers: authHeaders(),
+            });
+            setMessages([]);
+        } catch {
+            // behåll chatten om rensningen misslyckas
+        }
+    };
+
     return (
         <div className="flex flex-col h-full min-h-0">
+            {messages.length > 0 && (
+                <div className="flex justify-end pt-2">
+                    <button
+                        type="button"
+                        onClick={handleClearChat}
+                        disabled={busy}
+                        className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
+                    >
+                        <RotateCcw className="w-3 h-3" /> Börja om
+                    </button>
+                </div>
+            )}
             <div ref={scrollRef} className="flex-1 overflow-y-auto space-y-3 py-3 min-h-0">
                 {messages.length === 0 && (
                     <div className="text-sm text-muted-foreground space-y-2 rounded-xl border border-border bg-card p-4">
