@@ -73,6 +73,10 @@ export interface SolverInput {
     // Lärare som är tilldelade kurser i läsåret men saknar tjänstefördelning.
     // Enbart för preflight (TEACHER_NO_SERVICE_POINTS); Python-solvern läser inte fältet.
     teachersMissingServicePoints?: { id: string; name: string }[];
+    // Gymnasieår (1–3) som är aktiva i läsåret men saknar termindatum: utan dem
+    // blir veckor 0 och alla kurser filtreras bort tyst. Enbart för preflight
+    // (TERM_DATES_MISSING); Python-solvern läser inte fältet.
+    yearsMissingTermDates?: number[];
 }
 
 // Output types

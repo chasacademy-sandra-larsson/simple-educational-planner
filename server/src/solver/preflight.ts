@@ -104,6 +104,16 @@ export function runPreflight(input: SolverInput): PreflightWarning[] {
     // --- Tilldelad lärare utan tjänstegrad -------------------------------------
     // Data-loadern släpper bara in lärare med tjänstefördelning > 0 i solvern.
     // En tilldelad lärare utan tjänstegrad skulle därför schemaläggas utan
+    // Utan termindatum blir veckor 0 och årets kurser försvinner tyst ur
+    // underlaget — preflight måste säga det, annars ser ett tomt läsår "klart" ut.
+    for (const y of input.yearsMissingTermDates ?? []) {
+        warnings.push({
+            severity: 'error',
+            type: 'TERM_DATES_MISSING',
+            message: `Termindatum saknas för åk ${y} (${input.academicYear}): utan terminernas start- och slutdatum kan minuter per vecka inte beräknas, och årskursens kurser kan inte schemaläggas. Sätt datumen under Inställningar, eller be assistenten.`,
+        });
+    }
+
     // lediga-dagar-regeln (ADR-0002) — det måste stoppas här.
     for (const t of input.teachersMissingServicePoints ?? []) {
         warnings.push({

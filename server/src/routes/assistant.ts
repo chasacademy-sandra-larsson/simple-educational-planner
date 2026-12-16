@@ -22,10 +22,16 @@ import {
     generatedSchedules,
     scheduledLessons,
     agentWrites,
+    termDates,
 } from '../db/schema';
 import { eq, and } from 'drizzle-orm';
 import { authMiddleware, AuthRequest } from '../middleware/auth';
 import { generateSchedule, loadSolverData, runPreflight, getAvailableAcademicYears } from '../solver';
+import {
+    initializeCurricula,
+    fetchProgramsFromSkolverket,
+    fetchOrientationsFromSkolverket,
+} from '../lib/curricula';
 
 const router = Router();
 
@@ -44,7 +50,16 @@ Din roll är orkestrerare, inte orakel:
 - Verktyget run_preflight är den deterministiska sanningen om vad som saknas innan ett schema kan genereras. Kör det efter varje batch av skrivningar och rapportera läget.
 - Tid-, lunch- och rastinställningar har redan fungerande standardvärden — fråga inte om dem. Ändra dem bara om användaren uttryckligen ber om det.
 
-Arbetsloop: läs in det användaren ger dig → titta först (list-verktygen) så du inte skapar dubbletter → skriv → kör preflight → ställ riktade frågor om luckorna → upprepa tills preflight är rent → föreslå att generera schemat.
+Intagsordning — guida användaren genom stegen i den här ordningen, och börja där första luckan finns (kolla läget med list-verktygen):
+1. Klasser: klasskod, program (grunda programkoden i list_programs — gissa aldrig koder), ev. inriktning och startår. Saknas klasser är det alltid första steget.
+2. Kursplaner: kör initialize_curricula så varje klass får programmets kurser från Skolverket, fördelade över årskurser mot 2500 poäng. Finjustering av terminsfördelningen gör användaren i kursplaneringsvyn.
+3. Termindatum: fråga efter höst- och vårterminens start- och slutdatum och sätt dem med set_term_dates — utan dem kan inga lektioner per vecka beräknas.
+4. Lärare och deras tjänstegrad (set_service_points).
+5. Kurstilldelning: vem undervisar vilken kurs (assign_course_teacher).
+6. Salar.
+7. Preflight rent → föreslå att generera schemat.
+
+Arbetsloop: läs in det användaren ger dig → titta först (list-verktygen) så du inte skapar dubbletter → skriv → kör preflight → ställ riktade frågor om luckorna → upprepa tills preflight är rent → föreslå att generera schemat. Berätta gärna kort var i intagsordningen ni är.
 
 När användaren laddar upp en fil får du dess innehåll som tabellrader i meddelandet. Mappa kolumnerna själv (rubriker kan vara röriga eller saknas) och skriv in datan via verktygen. Sammanfatta alltid vad du skrev ("La till 32 lärare ur personallista.xlsx"), och lista det du INTE kunde tolka istället för att gissa.
 
@@ -146,6 +161,85 @@ function buildTools(projectId: string, userId: string) {
                 if (!project) return { error: 'Projektet hittades inte' };
                 const { id, userId: _u, createdAt, updatedAt, ...settings } = project;
                 return settings;
+            },
+        }),
+
+        list_programs: tool({
+            description: 'Lista Skolverkets nationella gymnasieprogram (kod + namn), och för ett angivet program även dess inriktningar. Använd för att grunda programkod/inriktningskod innan add_class — gissa aldrig koder.',
+            inputSchema: z.object({
+                programCode: z.string().optional().describe('Ange för att även få programmets inriktningar'),
+            }),
+            execute: async ({ programCode }) => {
+                try {
+                    const programs = await fetchProgramsFromSkolverket();
+                    if (!programCode) return { programs };
+                    const orientations = await fetchOrientationsFromSkolverket(programCode);
+                    return { programs, orientations: { programCode, orientations } };
+                } catch (err) {
+                    return { error: `Kunde inte hämta från Skolverket: ${err instanceof Error ? err.message : 'okänt fel'}` };
+                }
+            },
+        }),
+
+        add_class: tool({
+            description: 'Lägg till en klass i projektet. Kontrollera först med list_classes_with_courses att klassen inte redan finns, och grunda programkoden i list_programs. Efter att klasser lagts till: kör initialize_curricula så de får sina kurser.',
+            inputSchema: z.object({
+                classCode: z.string().min(1).describe('Klasskod, t.ex. "TE26a"'),
+                programCode: z.string().min(1).describe('Skolverkets programkod, t.ex. "TE" — verifiera med list_programs'),
+                programName: z.string().min(1).describe('Programmets namn, t.ex. "Teknikprogrammet"'),
+                orientationCode: z.string().optional().describe('Inriktningskod från list_programs, om användaren angett inriktning'),
+                orientationName: z.string().optional(),
+                startYear: z.number().int().min(2000).max(2100).describe('Året klassen började, t.ex. 2026'),
+                source: sourceParam,
+            }),
+            execute: async ({ classCode, programCode, programName, orientationCode, orientationName, startYear, source }) => {
+                const existing = await db.query.projectClasses.findFirst({
+                    where: and(eq(projectClasses.projectId, projectId), eq(projectClasses.classCode, classCode)),
+                });
+                if (existing) {
+                    return { error: `Klassen "${classCode}" finns redan (id ${existing.id}). Ingen dubblett skapad.` };
+                }
+                // Grunda programkoden i Skolverkets lista — en felstavad kod ger
+                // annars en tyst tom kursplan vid initialize_curricula.
+                try {
+                    const programs = await fetchProgramsFromSkolverket();
+                    if (!programs.some(p => p.code === programCode)) {
+                        return {
+                            error: `Programkoden "${programCode}" finns inte hos Skolverket. ` +
+                                `Giltiga koder: ${programs.map(p => p.code).join(', ')}. Använd list_programs.`,
+                        };
+                    }
+                } catch {
+                    // Skolverket nere — blockera inte intaget, initialize_curricula fångar felet senare
+                }
+                const [newClass] = await db.insert(projectClasses).values({
+                    projectId,
+                    classCode,
+                    programCode,
+                    programName,
+                    orientationCode: orientationCode ?? '',
+                    orientationName: orientationName ?? '',
+                    startYear,
+                    graduationYear: startYear + 3,
+                }).returning();
+                await logWrite(projectId, 'add_class', `class:${classCode}`, `${programCode} ${startYear}`, source);
+                return { id: newClass.id, classCode: newClass.classCode, program: programName, startYear };
+            },
+        }),
+
+        initialize_curricula: tool({
+            description: 'Initiera kursplaner från Skolverkets programstruktur för alla klasser som saknar komplett kursplan (ger varje klass programmets kurser fördelade över årskurser mot 2500 poäng). Kör efter att klasser lagts till. Befintliga lärar-/saltilldelningar bevaras.',
+            inputSchema: z.object({
+                source: sourceParam,
+            }),
+            execute: async ({ source }) => {
+                const result = await initializeCurricula(projectId);
+                if (result.initialized > 0) {
+                    await logWrite(projectId, 'initialize_curricula',
+                        `curricula:${result.results.filter(r => r.success).map(r => r.classCode).join(',')}`,
+                        `${result.initialized} kursplaner från Skolverkets programstruktur`, source);
+                }
+                return result;
             },
         }),
 
@@ -297,6 +391,47 @@ function buildTools(projectId: string, userId: string) {
             },
         }),
 
+        set_term_dates: tool({
+            description: 'Sätt terminernas start- och slutdatum för ett läsår (krävs för att kunna beräkna lektioner per vecka — utan dem kan inget schema genereras). Fråga användaren om datumen — gissa aldrig. Samma datum gäller normalt alla årskurser.',
+            inputSchema: z.object({
+                academicYear: z.string().describe('T.ex. "2026/2027"'),
+                fallTermStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('Höstterminens första dag, YYYY-MM-DD'),
+                fallTermEnd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('Höstterminens sista dag'),
+                springTermStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('Vårterminens första dag'),
+                springTermEnd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('Vårterminens sista dag'),
+                years: z.array(z.number().int().min(1).max(3)).optional()
+                    .describe('Gymnasieår datumen gäller (default alla: [1, 2, 3])'),
+                source: sourceParam,
+            }),
+            execute: async ({ academicYear, fallTermStart, fallTermEnd, springTermStart, springTermEnd, years, source }) => {
+                const targetYears = years && years.length > 0 ? years : [1, 2, 3];
+                const saved: number[] = [];
+                for (const year of targetYears) {
+                    const existing = await db.query.termDates.findFirst({
+                        where: and(
+                            eq(termDates.projectId, projectId),
+                            eq(termDates.academicYear, academicYear),
+                            eq(termDates.year, year),
+                        ),
+                    });
+                    if (existing) {
+                        await db.update(termDates)
+                            .set({ fallTermStart, fallTermEnd, springTermStart, springTermEnd, updatedAt: new Date() })
+                            .where(eq(termDates.id, existing.id));
+                    } else {
+                        await db.insert(termDates).values({
+                            projectId, academicYear, year,
+                            fallTermStart, fallTermEnd, springTermStart, springTermEnd,
+                        });
+                    }
+                    saved.push(year);
+                }
+                await logWrite(projectId, 'set_term_dates', `termdates:${academicYear}:åk${saved.join(',')}`,
+                    `HT ${fallTermStart}–${fallTermEnd}, VT ${springTermStart}–${springTermEnd}`, source);
+                return { academicYear, years: saved, fallTermStart, fallTermEnd, springTermStart, springTermEnd };
+            },
+        }),
+
         run_preflight: tool({
             description: 'Kör den deterministiska preflight-kontrollen: visar exakt vad som saknas innan ett schema kan genereras. Kör efter varje batch av skrivningar.',
             inputSchema: z.object({
@@ -310,6 +445,17 @@ function buildTools(projectId: string, userId: string) {
                 // att kontrollera. Säg det uttryckligen, annars tolkar modellen
                 // "inga fel" som "klart" (upptäckt i eval-sviten).
                 if (input.courses.length === 0) {
+                    // Vanligaste orsaken i ett nytt projekt: termindatum saknas,
+                    // då blir veckor 0 och alla kurser filtreras bort tyst.
+                    if ((input.yearsMissingTermDates ?? []).length > 0) {
+                        return {
+                            courses: 0,
+                            ready: false,
+                            errors: runPreflight(input).filter(w => w.type === 'TERM_DATES_MISSING'),
+                            error: `Inga kurser kan beräknas för ${academicYear}: termindatum saknas. ` +
+                                `Fråga användaren om höst- och vårterminens start- och slutdatum och sätt dem med set_term_dates.`,
+                        };
+                    }
                     const availableYears = await getAvailableAcademicYears(projectId, userId);
                     return {
                         courses: 0,

@@ -174,6 +174,12 @@ export async function loadSolverData(options: LoadOptions): Promise<SolverInput 
         }
     }
 
+    // Aktiva gymnasieår utan termindatum — kurserna nedan filtreras då bort
+    // (0 veckor → 0 lektioner/vecka), så preflight måste kunna säga varför.
+    const yearsMissingTermDates = [...new Set(classYearMap.values())]
+        .filter(y => !termDatesMap.has(y))
+        .sort();
+
     const solverCourses: SolverCourse[] = [];
 
     for (const instance of instances) {
@@ -334,6 +340,7 @@ export async function loadSolverData(options: LoadOptions): Promise<SolverInput 
         rooms: solverRooms,
         settings,
         teachersMissingServicePoints,
+        yearsMissingTermDates,
     };
 }
 
