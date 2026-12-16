@@ -32,6 +32,8 @@ interface ControlRoomProps {
     project: ProjectWithDetails;
     teachers: Teacher[];
     rooms: Room[];
+    /** Hämtar om projekt/lärare/salar i ProjectContext (agenten skriver via API:t). */
+    onRefresh?: () => void;
 }
 
 const DAY_NAMES = ['', 'Mån', 'Tis', 'Ons', 'Tor', 'Fre'];
@@ -157,7 +159,7 @@ function computeClassGaps(
     return { gaps, totalMinutes };
 }
 
-export default function ControlRoom({ project, teachers, rooms }: ControlRoomProps) {
+export default function ControlRoom({ project, teachers, rooms, onRefresh }: ControlRoomProps) {
     const [schedules, setSchedules] = useState<GeneratedSchedule[]>([]);
     const [academicYears, setAcademicYears] = useState<string[]>([]);
     const [loading, setLoading] = useState(true);
@@ -225,22 +227,21 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
         refreshPreflight(selectedYear, selectedTerm);
     }, [refreshPreflight, selectedYear, selectedTerm]);
 
-    // Agenten skriver grunddata — ladda om server-props, schemalistan och loggen
+    // Agenten skriver grunddata — ladda om kontextens data, schemalistan och loggen.
+    // router.refresh() räcker inte: ProjectContext hämtar klient-side.
     const handleAssistantDataChanged = useCallback(() => {
+        onRefresh?.();
         router.refresh();
         loadSchedules().catch(() => undefined);
         refreshPreflight(selectedYear, selectedTerm);
-    }, [router, loadSchedules, refreshPreflight, selectedYear, selectedTerm]);
+    }, [onRefresh, router, loadSchedules, refreshPreflight, selectedYear, selectedTerm]);
 
     useEffect(() => {
         let cancelled = false;
         (async () => {
             try {
                 setLoading(true);
-                const { yearsData } = await loadSchedules();
-                if (!cancelled && yearsData.academicYears.length > 0) {
-                    setSelectedYear(prev => prev || yearsData.academicYears[0]);
-                }
+                await loadSchedules();
             } catch (err) {
                 console.error('Failed to load schedules:', err);
                 if (!cancelled) setError('Kunde inte ladda scheman');
@@ -250,6 +251,14 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
         })();
         return () => { cancelled = true; };
     }, [loadSchedules]);
+
+    // Välj första läsåret så fort det finns ett — även när agenten just
+    // skapat projektets första klass efter mount (upptäckt i rök-test).
+    useEffect(() => {
+        if (academicYears.length > 0) {
+            setSelectedYear(prev => prev || academicYears[0]);
+        }
+    }, [academicYears]);
 
     // Default entity selection when list or view mode changes
     useEffect(() => {
@@ -508,16 +517,51 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
                 </div>
             )}
 
-            {/* ---- Scenen: chatten i mitten, loggen till höger ---- */}
-            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] gap-6 items-start">
+            {/* ---- Scenen: chatten med Aktuellt schema till höger, loggen under ---- */}
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-x-8 gap-y-10 items-start">
 
                 {/* Chatten — hit matas skolans data in */}
-                <div className="rounded-xl border border-border bg-card px-4 pb-4 h-[calc(100dvh-260px)] min-h-[480px]">
+                <div className="rounded-xl border border-border bg-card px-4 pb-4 h-[min(62dvh,640px)] min-h-[420px]">
                     <AssistantPanel projectId={project.id} onDataChanged={handleAssistantDataChanged} />
                 </div>
 
-                {/* Loggen: vad som är kvar innan schemat är i hamn */}
-                <div className="space-y-6 lg:pt-1">
+                {/* Aktuellt schema — till höger om chatten */}
+                <section className="space-y-3">
+                    <h3 className="text-xs font-medium text-muted-foreground">Aktuellt schema</h3>
+                    {selectedSchedule ? (
+                        <>
+                            <div className="flex items-center gap-2">
+                                <Badge className={STATUS_BADGE[selectedSchedule.status]?.className || ''}>
+                                    {STATUS_BADGE[selectedSchedule.status]?.label || selectedSchedule.status}
+                                </Badge>
+                                <span className="text-sm text-foreground">
+                                    håltid <span className="font-semibold tabular-nums">{totalGapMinutes} min</span>
+                                </span>
+                            </div>
+                            <div className="flex flex-col gap-2">
+                                <Button variant="outline" size="sm" onClick={() => setScheduleFullscreen(true)} className="gap-2 justify-start">
+                                    <Maximize2 className="w-4 h-4" /> Visa schema
+                                </Button>
+                                {selectedSchedule.status === 'draft' && (
+                                    <Button size="sm" onClick={handleActivate} disabled={activating} className="justify-start">
+                                        {activating ? 'Aktiverar…' : 'Använd som aktivt schema'}
+                                    </Button>
+                                )}
+                            </div>
+                            {termSchedules.length > 1 && (
+                                <p className="text-xs text-muted-foreground">
+                                    {termSchedules.length} versioner för terminen — historiken når du i schemavyn.
+                                </p>
+                            )}
+                        </>
+                    ) : (
+                        <p className="text-sm text-muted-foreground">
+                            Inget schema för terminen ännu — generera ett när grunddatan är klar.
+                        </p>
+                    )}
+                </section>
+
+                {/* Kvar att göra — under chatten */}
                     <section>
                         <h3 className="text-xs font-medium text-muted-foreground mb-2">Kvar att göra</h3>
                         {preflightLoading && !preflight ? (
@@ -607,35 +651,7 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
                         )}
                     </section>
 
-                    {selectedSchedule && (
-                        <section className="space-y-3">
-                            <h3 className="text-xs font-medium text-muted-foreground">Aktuellt schema</h3>
-                            <div className="flex items-center gap-2">
-                                <Badge className={STATUS_BADGE[selectedSchedule.status]?.className || ''}>
-                                    {STATUS_BADGE[selectedSchedule.status]?.label || selectedSchedule.status}
-                                </Badge>
-                                <span className="text-sm text-foreground">
-                                    håltid <span className="font-semibold tabular-nums">{totalGapMinutes} min</span>
-                                </span>
-                            </div>
-                            <div className="flex flex-col gap-2">
-                                <Button variant="outline" size="sm" onClick={() => setScheduleFullscreen(true)} className="gap-2 justify-start">
-                                    <Maximize2 className="w-4 h-4" /> Visa schema
-                                </Button>
-                                {selectedSchedule.status === 'draft' && (
-                                    <Button size="sm" onClick={handleActivate} disabled={activating} className="justify-start">
-                                        {activating ? 'Aktiverar…' : 'Använd som aktivt schema'}
-                                    </Button>
-                                )}
-                            </div>
-                            {termSchedules.length > 1 && (
-                                <p className="text-xs text-muted-foreground">
-                                    {termSchedules.length} versioner för terminen — historiken når du i schemavyn.
-                                </p>
-                            )}
-                        </section>
-                    )}
-
+                    {/* Grunddata — under Aktuellt schema */}
                     <section className="space-y-2">
                         <h3 className="text-xs font-medium text-muted-foreground">Grunddata</h3>
                         <p className="text-sm text-muted-foreground">
@@ -675,7 +691,6 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
                             </button>
                         </div>
                     </section>
-                </div>
             </div>
 
             <Sheet open={scheduleFullscreen} onOpenChange={setScheduleFullscreen}>
