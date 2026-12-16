@@ -52,7 +52,7 @@ export function runPreflight(input: SolverInput): PreflightWarning[] {
             warnings.push({
                 severity: 'warning',
                 type: 'COURSE_NOT_SCHEDULED',
-                message: `${label}: 0 lektioner/vecka — kursen schemaläggs inte. Justera lessonDuration eller minutesPerWeek.`,
+                message: `${label}: får 0 lektioner i veckan och schemaläggs därför inte. Öka kursens minuter per vecka eller sänk lektionslängden under Underlag (min/vecka).`,
                 courseInstanceId: c.courseInstanceId,
             });
             continue; // No further checks make sense
@@ -63,7 +63,7 @@ export function runPreflight(input: SolverInput): PreflightWarning[] {
             warnings.push({
                 severity: 'error',
                 type: 'COURSE_TOO_MANY_LESSONS',
-                message: `${label}: ${c.lessonsPerWeek} lektioner/vecka — max 5 möjligt (en lektion/dag/kurs).`,
+                message: `${label}: behöver ${c.lessonsPerWeek} lektioner i veckan, men högst 5 ryms (en lektion per dag och kurs). Förläng lektionerna under Underlag (min/vecka) så att färre pass räcker.`,
                 courseInstanceId: c.courseInstanceId,
             });
         }
@@ -75,7 +75,7 @@ export function runPreflight(input: SolverInput): PreflightWarning[] {
             warnings.push({
                 severity: 'error',
                 type: 'COURSE_ROUNDING_DIFF',
-                message: `${label}: schemalägger ${actualMin} min/vecka, målet är ${c.minutesPerWeek} min/vecka (diff ${diff} min). Ändra lessonsPerWeek eller sätt lessonDuration-override.`,
+                message: `${label}: lektionerna ger ${actualMin} min/vecka men kursen behöver ${c.minutesPerWeek} — det skiljer ${diff} min. Justera kursens lektionslängd under Underlag (min/vecka).`,
                 courseInstanceId: c.courseInstanceId,
             });
         }
@@ -85,7 +85,7 @@ export function runPreflight(input: SolverInput): PreflightWarning[] {
             warnings.push({
                 severity: 'error',
                 type: 'COURSE_NO_TEACHER',
-                message: `${label}: saknar lärare. Kursen är inte redo för schemaläggning.`,
+                message: `${label}: har ingen lärare ännu. Tilldela en under Lärare & tjänstefördelning, eller be assistenten.`,
                 courseInstanceId: c.courseInstanceId,
             });
         }
@@ -95,31 +95,32 @@ export function runPreflight(input: SolverInput): PreflightWarning[] {
             warnings.push({
                 severity: 'warning',
                 type: 'COURSE_NO_SUBJECT',
-                message: `${label}: saknar ämne. Solvern kan bara använda rum utan ämnesbegränsning. Fyll i ämne (från Skolverket) för korrekt rumstilldelning.`,
+                message: `${label}: saknar ämne och kan därför bara få salar utan ämnesbegränsning. Hämta ämnet från Skolverket i kursplaneringsvyn för rätt salstilldelning.`,
                 courseInstanceId: c.courseInstanceId,
             });
         }
     }
 
-    // --- Tilldelad lärare utan tjänstegrad -------------------------------------
-    // Data-loadern släpper bara in lärare med tjänstefördelning > 0 i solvern.
-    // En tilldelad lärare utan tjänstegrad skulle därför schemaläggas utan
+    // --- Termindatum saknas -----------------------------------------------------
     // Utan termindatum blir veckor 0 och årets kurser försvinner tyst ur
     // underlaget — preflight måste säga det, annars ser ett tomt läsår "klart" ut.
     for (const y of input.yearsMissingTermDates ?? []) {
         warnings.push({
             severity: 'error',
             type: 'TERM_DATES_MISSING',
-            message: `Termindatum saknas för åk ${y} (${input.academicYear}): utan terminernas start- och slutdatum kan minuter per vecka inte beräknas, och årskursens kurser kan inte schemaläggas. Sätt datumen under Inställningar, eller be assistenten.`,
+            message: `Termindatum saknas för åk ${y} (${input.academicYear}): utan terminens start- och slutdatum går det inte att räkna ut lektioner per vecka, så årskursens kurser kan inte schemaläggas. Sätt datumen under Inställningar, eller be assistenten.`,
         });
     }
 
+    // --- Tilldelad lärare utan tjänstegrad -------------------------------------
+    // Data-loadern släpper bara in lärare med tjänstefördelning > 0 i solvern.
+    // En tilldelad lärare utan tjänstegrad skulle därför schemaläggas utan
     // lediga-dagar-regeln (ADR-0002) — det måste stoppas här.
     for (const t of input.teachersMissingServicePoints ?? []) {
         warnings.push({
             severity: 'error',
             type: 'TEACHER_NO_SERVICE_POINTS',
-            message: `${t.name}: är tilldelad kurser i läsåret men saknar tjänstegrad. Sätt tjänstepoäng (t.ex. 600 för heltid) så att lediga dagar kan beräknas.`,
+            message: `${t.name}: undervisar kurser i läsåret men saknar tjänstegrad. Sätt tjänstepoäng under Lärare & tjänstefördelning (600 = heltid) — utan den kan lärarens lediga dagar inte beräknas.`,
             teacherId: t.id,
         });
     }
@@ -141,7 +142,7 @@ export function runPreflight(input: SolverInput): PreflightWarning[] {
             warnings.push({
                 severity: 'warning',
                 type: 'TEACHER_OVERLOAD',
-                message: `${t.name}: ${lessonCount} lektioner/vecka men har bara ${workDays} arbetsdagar × ~${slotsPerDay} lektioner/dag = ~${maxLessons} max. Sänk antalet kurser eller höj tjänstegraden.`,
+                message: `${t.name}: har ${lessonCount} lektioner i veckan, men tjänstegraden ger ${workDays} arbetsdagar och där ryms högst ~${maxLessons} lektioner. Flytta kurser till en annan lärare eller höj tjänstegraden.`,
                 teacherId: t.id,
             });
         }
@@ -161,7 +162,7 @@ export function runPreflight(input: SolverInput): PreflightWarning[] {
             warnings.push({
                 severity: 'warning',
                 type: 'CLASS_OVERLOAD',
-                message: `${label}: ${lessonCount} lektioner/vecka men max ~${maxLessons} ryms i veckan (5 dagar × ~${slotsPerDay} lektioner/dag).`,
+                message: `${label}: har ${lessonCount} lektioner i veckan men bara ~${maxLessons} ryms (5 dagar × ~${slotsPerDay} lektioner per dag). Flytta kurser till en annan termin i kursplaneringsvyn.`,
                 classId,
             });
         }
@@ -185,7 +186,7 @@ export function runPreflight(input: SolverInput): PreflightWarning[] {
             warnings.push({
                 severity: 'warning',
                 type: 'SUBJECT_ROOM_SHORTAGE',
-                message: `Ämne '${subject}' behöver ${neededMin} min/vecka i lämpligt rum, men ${matchingRoomCount} rum × 5 dagar × ${dayMinutes} min = ${availableMin} min tillgängligt. Lägg till rum eller minska timmar.`,
+                message: `Ämnet ${subject} behöver ${neededMin} min/vecka i en lämplig sal, men salarna som tillåter ämnet rymmer bara ${availableMin} min/vecka (${matchingRoomCount} salar). Lägg till salar under Salar, eller tillåt ämnet i fler salar.`,
             });
         }
     }
