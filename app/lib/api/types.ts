@@ -281,6 +281,17 @@ export interface PreflightWarning {
     classId?: string;
 }
 
+// Svar från preflight-endpointen (utan generering)
+export interface PreflightResult {
+    preflight: PreflightWarning[];
+    counts: {
+        classes: number;
+        courses: number;
+        teachers: number;
+        rooms: number;
+    };
+}
+
 export interface GeneratedSchedule {
     id: string;
     projectId: string;

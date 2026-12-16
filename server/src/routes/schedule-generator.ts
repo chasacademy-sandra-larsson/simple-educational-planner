@@ -229,6 +229,47 @@ router.get('/projects/:id/schedules/academic-years', async (req: AuthRequest, re
     }
 });
 
+// GET /projects/:id/schedules/preflight?academicYear=&termType= - Preflight utan generering.
+// Samma deterministiska kontroll som vid generering (och som agenten/evalsen
+// använder som domare), så UI:ts "kvar att göra"-logg visar sanningen.
+// OBS: måste deklareras före /:scheduleId, annars matchar "preflight" som id.
+router.get('/projects/:id/schedules/preflight', async (req: AuthRequest, res: Response) => {
+    try {
+        const { id: projectId } = req.params;
+        const academicYear = String(req.query.academicYear || '');
+        const termType = String(req.query.termType || '');
+
+        if (!academicYear || !['fall', 'spring'].includes(termType)) {
+            return res.status(400).json({ error: 'academicYear and termType (fall|spring) are required' });
+        }
+
+        const solverInput = await loadSolverData({
+            projectId,
+            academicYear,
+            termType: termType as 'fall' | 'spring',
+            specificTerm: termType === 'fall' ? 'term1' : 'term2',
+            userId: req.userId!,
+        });
+
+        if (!solverInput) {
+            return res.status(404).json({ error: 'Project not found' });
+        }
+
+        res.json({
+            preflight: runPreflight(solverInput),
+            counts: {
+                classes: solverInput.classes.length,
+                courses: solverInput.courses.length,
+                teachers: solverInput.teachers.length,
+                rooms: solverInput.rooms.length,
+            },
+        });
+    } catch (error) {
+        console.error('Preflight error:', error);
+        res.status(500).json({ error: 'Failed to run preflight' });
+    }
+});
+
 // GET /projects/:id/schedules/:scheduleId - Get a specific schedule with lessons
 router.get('/projects/:id/schedules/:scheduleId', async (req: AuthRequest, res: Response) => {
     try {

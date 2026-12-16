@@ -8,6 +8,8 @@ import {
     ProjectWithDetails,
     CreateProjectRequest,
     CreateClassRequest,
+    PreflightResult,
+    TermType,
     UpdateCurriculumRequest,
     ProjectClass,
     ClassCurriculum,
@@ -366,6 +368,12 @@ export const scheduleGeneratorApi = {
 
     async getAcademicYears(projectId: string): Promise<{ academicYears: string[] }> {
         return fetchWithAuth<{ academicYears: string[] }>(`/api/projects/${projectId}/schedules/academic-years`);
+    },
+
+    // Preflight utan generering — driver "kvar att göra"-loggen i kontrollrummet
+    async preflight(projectId: string, academicYear: string, termType: TermType): Promise<PreflightResult> {
+        const params = new URLSearchParams({ academicYear, termType });
+        return fetchWithAuth<PreflightResult>(`/api/projects/${projectId}/schedules/preflight?${params}`);
     },
 
     // Asynkron generering: jobbets status pollas tills den är terminal

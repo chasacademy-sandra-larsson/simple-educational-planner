@@ -11,14 +11,14 @@ import type {
     ScheduledLesson,
     TermType,
     ScheduleStatus,
-    PreflightWarning,
+    PreflightResult,
 } from '@/app/lib/api/types';
 import { api, ApiError } from '@/app/lib/api';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
-import { Zap, RefreshCw, Users, DoorOpen, Settings, Calculator, Sparkles, Maximize2 } from 'lucide-react';
+import { Zap, RefreshCw, Users, DoorOpen, Settings, Calculator, Check, Circle, Maximize2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import TeachersPanel from '@/app/components/panels/teachers-panel';
 import RoomsPanel from '@/app/components/panels/rooms-panel';
@@ -26,7 +26,7 @@ import SettingsPanel from '@/app/components/panels/settings-panel';
 import AssistantPanel from '@/app/components/panels/assistant-panel';
 import WeeklySchedule from '@/app/components/weekly-schedule';
 
-type PanelId = 'teachers' | 'rooms' | 'settings' | 'workload' | 'assistant';
+type PanelId = 'teachers' | 'rooms' | 'settings' | 'workload';
 
 interface ControlRoomProps {
     project: ProjectWithDetails;
@@ -176,7 +176,8 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
     const [activeJob, setActiveJob] = useState<GenerationJob | null>(null);
     const [activating, setActivating] = useState(false);
     const [error, setError] = useState('');
-    const [preflightWarnings, setPreflightWarnings] = useState<PreflightWarning[]>([]);
+    const [preflight, setPreflight] = useState<PreflightResult | null>(null);
+    const [preflightLoading, setPreflightLoading] = useState(false);
     const [openPanel, setOpenPanel] = useState<PanelId | null>(null);
     const [scheduleFullscreen, setScheduleFullscreen] = useState(false);
     const router = useRouter();
@@ -186,7 +187,7 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
     // Djuplänkar: /projects/[id]?panel=teachers|rooms|settings öppnar rätt drawer
     useEffect(() => {
         const panel = new URLSearchParams(window.location.search).get('panel');
-        if (panel === 'teachers' || panel === 'rooms' || panel === 'settings' || panel === 'workload' || panel === 'assistant') {
+        if (panel === 'teachers' || panel === 'rooms' || panel === 'settings' || panel === 'workload') {
             setOpenPanel(panel);
         }
     }, []);
@@ -203,11 +204,33 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
         return { schedulesData, yearsData };
     }, [project.id]);
 
-    // Agenten skriver grunddata — ladda om både server-props och schemalistan
+    // "Kvar att göra"-loggen drivs av samma deterministiska preflight som
+    // generatorn, agenten och evalsen — den säger sanningen, inte en gissning.
+    const refreshPreflight = useCallback(async (year: string, term: TermType) => {
+        if (!year) {
+            setPreflight(null);
+            return;
+        }
+        try {
+            setPreflightLoading(true);
+            setPreflight(await api.scheduleGenerator.preflight(project.id, year, term));
+        } catch {
+            // Loggen är vägledning — ett nätverksfel ska inte blockera chatten
+        } finally {
+            setPreflightLoading(false);
+        }
+    }, [project.id]);
+
+    useEffect(() => {
+        refreshPreflight(selectedYear, selectedTerm);
+    }, [refreshPreflight, selectedYear, selectedTerm]);
+
+    // Agenten skriver grunddata — ladda om server-props, schemalistan och loggen
     const handleAssistantDataChanged = useCallback(() => {
         router.refresh();
         loadSchedules().catch(() => undefined);
-    }, [router, loadSchedules]);
+        refreshPreflight(selectedYear, selectedTerm);
+    }, [router, loadSchedules, refreshPreflight, selectedYear, selectedTerm]);
 
     useEffect(() => {
         let cancelled = false;
@@ -279,7 +302,6 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
             return;
         }
         setError('');
-        setPreflightWarnings([]);
         try {
             // API:t svarar direkt med ett jobb (202); resultatet hämtas via polling
             const result = await api.scheduleGenerator.generate(project.id, {
@@ -287,7 +309,9 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
                 termType: selectedTerm,
                 timeoutSeconds,
             });
-            setPreflightWarnings(result.preflight || []);
+            setPreflight(prev => prev
+                ? { ...prev, preflight: result.preflight || [] }
+                : prev);
             setActiveJob(result.job);
         } catch (err) {
             setError(err instanceof ApiError ? err.message : 'Kunde inte starta genereringen');
@@ -383,6 +407,7 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
         ? classes.find(c => c.id === selectedEntityId)?.classCode
         : teachers.find(t => t.id === selectedEntityId)?.name;
 
+    const preflightWarnings = preflight?.preflight ?? [];
     const preflightErrors = preflightWarnings.filter(w => w.severity === 'error');
     const preflightSoft = preflightWarnings.filter(w => w.severity !== 'error');
 
@@ -441,28 +466,6 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
                     </div>
                 </div>
 
-                <div>
-                    <label className="block text-xs font-medium text-muted-foreground mb-1">Visa per</label>
-                    <div className="inline-flex rounded-lg border border-border overflow-hidden">
-                        <button
-                            onClick={() => setViewMode('class')}
-                            className={`px-3 py-1.5 text-sm font-medium transition-colors ${
-                                viewMode === 'class' ? 'bg-primary text-primary-foreground' : 'bg-card text-muted-foreground hover:bg-muted'
-                            }`}
-                        >
-                            Klass
-                        </button>
-                        <button
-                            onClick={() => setViewMode('teacher')}
-                            className={`px-3 py-1.5 text-sm font-medium transition-colors ${
-                                viewMode === 'teacher' ? 'bg-primary text-primary-foreground' : 'bg-card text-muted-foreground hover:bg-muted'
-                            }`}
-                        >
-                            Lärare
-                        </button>
-                    </div>
-                </div>
-
                 <div className="flex-1" />
 
                 <div>
@@ -475,6 +478,12 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
                         {TIMEOUT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                     </select>
                 </div>
+
+                {selectedSchedule && (
+                    <Button variant="outline" onClick={() => setScheduleFullscreen(true)} className="gap-2">
+                        <Maximize2 className="w-4 h-4" /> Visa schema
+                    </Button>
+                )}
 
                 <Button onClick={handleGenerate} disabled={generating || !selectedYear} className="gap-2">
                     {generating
@@ -499,83 +508,143 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
                 </div>
             )}
 
-            {/* ---- Tre zoner ---- */}
-            <div className="grid grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)_300px] gap-4 items-start">
+            {/* ---- Scenen: chatten i mitten, loggen till höger ---- */}
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] gap-6 items-start">
 
-                {/* Vänsterrail: resurser */}
-                <div className="space-y-4">
-                    <div className="rounded-xl bg-card overflow-hidden">
-                        <div className="px-3 py-2 border-b border-border flex items-center justify-between">
-                            <h3 className="text-xs font-medium text-muted-foreground">
-                                {viewMode === 'class' ? 'Klasser' : 'Lärare'}
-                            </h3>
-                            <span className="text-xs text-muted-foreground">
-                                {viewMode === 'class' ? classes.length : teachers.length}
-                            </span>
-                        </div>
-                        <div className="p-1.5 space-y-0.5 max-h-72 overflow-y-auto">
-                            {(viewMode === 'class' ? classes : teachers).map((entity) => {
-                                const label = 'classCode' in entity ? entity.classCode : entity.name;
-                                const sub = 'classCode' in entity
-                                    ? entity.programName
-                                    : (entity as Teacher).subject || '';
-                                return (
-                                    <button
-                                        key={entity.id}
-                                        onClick={() => setSelectedEntityId(entity.id)}
-                                        className={`w-full text-left px-2.5 py-1.5 rounded-lg text-sm transition-colors ${
-                                            selectedEntityId === entity.id
-                                                ? 'bg-accent text-primary font-medium'
-                                                : 'text-foreground hover:bg-muted'
-                                        }`}
-                                    >
-                                        <div className="truncate">{label}</div>
-                                        {sub && <div className="text-xs text-muted-foreground truncate">{sub}</div>}
-                                    </button>
-                                );
-                            })}
-                            {(viewMode === 'class' ? classes : teachers).length === 0 && (
-                                <p className="px-2.5 py-3 text-xs text-muted-foreground">
-                                    {viewMode === 'class' ? 'Inga klasser ännu.' : 'Inga lärare ännu.'}
+                {/* Chatten — hit matas skolans data in */}
+                <div className="rounded-xl border border-border bg-card px-4 pb-4 h-[calc(100dvh-260px)] min-h-[480px]">
+                    <AssistantPanel projectId={project.id} onDataChanged={handleAssistantDataChanged} />
+                </div>
+
+                {/* Loggen: vad som är kvar innan schemat är i hamn */}
+                <div className="space-y-6 lg:pt-1">
+                    <section>
+                        <h3 className="text-xs font-medium text-muted-foreground mb-2">Kvar att göra</h3>
+                        {preflightLoading && !preflight ? (
+                            <div className="space-y-2">
+                                <Skeleton className="h-4 w-full" />
+                                <Skeleton className="h-4 w-3/4" />
+                            </div>
+                        ) : (
+                            <ul className="space-y-2.5">
+                                {preflightErrors.slice(0, 6).map((w, i) => (
+                                    <li key={`pf-e-${i}`} className="flex gap-2 text-sm text-foreground">
+                                        <span className="mt-1.5 inline-block w-2 h-2 rounded-full bg-destructive shrink-0" />
+                                        <span className="leading-snug">{w.message}</span>
+                                    </li>
+                                ))}
+                                {preflightErrors.length > 6 && (
+                                    <li>
+                                        <details>
+                                            <summary className="cursor-pointer text-sm text-muted-foreground hover:text-foreground">
+                                                … och {preflightErrors.length - 6} till att åtgärda
+                                            </summary>
+                                            <ul className="mt-2 space-y-2 max-h-64 overflow-y-auto pr-1">
+                                                {preflightErrors.slice(6).map((w, i) => (
+                                                    <li key={`pf-er-${i}`} className="flex gap-2 text-sm text-foreground">
+                                                        <span className="mt-1.5 inline-block w-2 h-2 rounded-full bg-destructive shrink-0" />
+                                                        <span className="leading-snug">{w.message}</span>
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        </details>
+                                    </li>
+                                )}
+                                {preflightSoft.slice(0, 4).map((w, i) => (
+                                    <li key={`pf-w-${i}`} className="flex gap-2 text-sm text-muted-foreground">
+                                        <span className="mt-1.5 inline-block w-2 h-2 rounded-full bg-chart-4 shrink-0" />
+                                        <span className="leading-snug">{w.message}</span>
+                                    </li>
+                                ))}
+                                {preflightSoft.length > 4 && (
+                                    <li>
+                                        <details>
+                                            <summary className="cursor-pointer text-sm text-muted-foreground hover:text-foreground">
+                                                … och {preflightSoft.length - 4} varningar till
+                                            </summary>
+                                            <ul className="mt-2 space-y-2 max-h-64 overflow-y-auto pr-1">
+                                                {preflightSoft.slice(4).map((w, i) => (
+                                                    <li key={`pf-wr-${i}`} className="flex gap-2 text-sm text-muted-foreground">
+                                                        <span className="mt-1.5 inline-block w-2 h-2 rounded-full bg-chart-4 shrink-0" />
+                                                        <span className="leading-snug">{w.message}</span>
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        </details>
+                                    </li>
+                                )}
+                                {preflight && preflightWarnings.length === 0 && (
+                                    <li className="flex gap-2 text-sm text-foreground">
+                                        <Check className="w-4 h-4 text-primary shrink-0 mt-0.5" />
+                                        <span>Grunddatan är komplett.</span>
+                                    </li>
+                                )}
+                                {preflight && !selectedSchedule && !generating && (
+                                    <li className="flex gap-2 text-sm text-foreground">
+                                        <Circle className="w-4 h-4 text-muted-foreground shrink-0 mt-0.5" />
+                                        <span>Generera ett schema för {selectedYear} {selectedTerm === 'fall' ? 'HT' : 'VT'}.</span>
+                                    </li>
+                                )}
+                                {generating && (
+                                    <li className="flex gap-2 text-sm text-foreground">
+                                        <RefreshCw className="w-4 h-4 animate-spin text-muted-foreground shrink-0 mt-0.5" />
+                                        <span>Schemat genereras{activeJob?.timeoutSeconds ? ` (upp till ${activeJob.timeoutSeconds} s)` : ''}…</span>
+                                    </li>
+                                )}
+                                {selectedSchedule?.status === 'draft' && !generating && (
+                                    <li className="flex gap-2 text-sm text-foreground">
+                                        <Circle className="w-4 h-4 text-muted-foreground shrink-0 mt-0.5" />
+                                        <span>Granska utkastet och aktivera det när det ser bra ut.</span>
+                                    </li>
+                                )}
+                                {selectedSchedule?.status === 'active' && preflightErrors.length === 0 && !generating && (
+                                    <li className="flex gap-2 text-sm text-foreground">
+                                        <Check className="w-4 h-4 text-primary shrink-0 mt-0.5" />
+                                        <span>Aktivt schema finns — allt klart.</span>
+                                    </li>
+                                )}
+                            </ul>
+                        )}
+                    </section>
+
+                    {selectedSchedule && (
+                        <section className="space-y-3">
+                            <h3 className="text-xs font-medium text-muted-foreground">Aktuellt schema</h3>
+                            <div className="flex items-center gap-2">
+                                <Badge className={STATUS_BADGE[selectedSchedule.status]?.className || ''}>
+                                    {STATUS_BADGE[selectedSchedule.status]?.label || selectedSchedule.status}
+                                </Badge>
+                                <span className="text-sm text-foreground">
+                                    håltid <span className="font-semibold tabular-nums">{totalGapMinutes} min</span>
+                                </span>
+                            </div>
+                            <div className="flex flex-col gap-2">
+                                <Button variant="outline" size="sm" onClick={() => setScheduleFullscreen(true)} className="gap-2 justify-start">
+                                    <Maximize2 className="w-4 h-4" /> Visa schema
+                                </Button>
+                                {selectedSchedule.status === 'draft' && (
+                                    <Button size="sm" onClick={handleActivate} disabled={activating} className="justify-start">
+                                        {activating ? 'Aktiverar…' : 'Använd som aktivt schema'}
+                                    </Button>
+                                )}
+                            </div>
+                            {termSchedules.length > 1 && (
+                                <p className="text-xs text-muted-foreground">
+                                    {termSchedules.length} versioner för terminen — historiken når du i schemavyn.
                                 </p>
                             )}
-                        </div>
-                    </div>
+                        </section>
+                    )}
 
-                    <div className="rounded-xl bg-card overflow-hidden">
-                        <div className="px-3 py-2 border-b border-border flex items-center justify-between">
-                            <h3 className="text-xs font-medium text-muted-foreground">Salar</h3>
-                            <span className="text-xs text-muted-foreground">{rooms.length}</span>
-                        </div>
-                        <div className="p-2.5 space-y-1.5 max-h-48 overflow-y-auto">
-                            {rooms.map(room => (
-                                <div key={room.id} className="flex items-center gap-2 text-sm">
-                                    <code className="px-1.5 py-0.5 text-xs bg-muted rounded border border-border">
-                                        {room.roomNumber}
-                                    </code>
-                                    <span className="text-xs text-muted-foreground truncate">
-                                        {room.roomType || 'alla ämnen'}
-                                    </span>
-                                </div>
-                            ))}
-                            {rooms.length === 0 && (
-                                <p className="text-xs text-muted-foreground py-1">Inga salar ännu.</p>
-                            )}
-                        </div>
-                    </div>
-
-                    <div className="rounded-xl bg-card overflow-hidden">
-                        <div className="px-3 py-2 border-b border-border">
-                            <h3 className="text-xs font-medium text-muted-foreground">Hantera</h3>
-                        </div>
-                        <div className="p-1.5 space-y-0.5">
-                            <button
-                                onClick={() => setOpenPanel('assistant')}
-                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm text-left text-foreground hover:bg-muted transition-colors"
-                            >
-                                <Sparkles className="w-4 h-4 text-muted-foreground" />
-                                AI-assistent (intag)
-                            </button>
+                    <section className="space-y-2">
+                        <h3 className="text-xs font-medium text-muted-foreground">Grunddata</h3>
+                        <p className="text-sm text-muted-foreground">
+                            {/* Lärare/salar från props — solverns counts utelämnar lärare utan tjänstefördelning */}
+                            {preflight
+                                ? `${preflight.counts.classes} klasser · ${preflight.counts.courses} kurser · ${teachers.length} lärare · ${rooms.length} salar`
+                                : `${classes.length} klasser · ${teachers.length} lärare · ${rooms.length} salar`}
+                        </p>
+                        <div className="-mx-2.5">
                             <button
                                 onClick={() => setOpenPanel('teachers')}
                                 className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm text-left text-foreground hover:bg-muted transition-colors"
@@ -605,151 +674,9 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
                                 Underlag (min/vecka)
                             </button>
                         </div>
-                    </div>
-                </div>
-
-                {/* Centrum: veckoschema */}
-                <div className="rounded-xl border border-border bg-card overflow-hidden">
-                    <div className="px-4 py-3 border-b border-border flex flex-wrap items-baseline gap-3">
-                        <h2 className="text-base font-semibold text-foreground">
-                            {selectedEntityLabel || '—'}
-                        </h2>
-                        <span className="text-sm text-muted-foreground">
-                            {entityLessons.length} lektioner/vecka
-                        </span>
-                        {viewMode === 'class' && selectedSchedule && (
-                            <span className="ml-auto text-sm font-medium tabular-nums text-foreground">
-                                Håltid: <span className={selectedClassGaps.totalMinutes > 0 ? 'text-destructive' : 'text-primary'}>
-                                    {selectedClassGaps.totalMinutes} min
-                                </span>
-                            </span>
-                        )}
-                    </div>
-
-                    {loadingLessons ? (
-                        <div className="p-4"><Skeleton className="h-96 w-full" /></div>
-                    ) : !selectedSchedule ? (
-                        <div className="p-12 text-center">
-                            <p className="font-medium text-foreground mb-1">
-                                Inget schema för {selectedYear || '—'} {selectedTerm === 'fall' ? 'HT' : 'VT'} ännu
-                            </p>
-                            <p className="text-sm text-muted-foreground mb-4">
-                                Solvern placerar lektionerna utifrån klasser, lärare och salar.
-                            </p>
-                            <Button onClick={handleGenerate} disabled={generating || !selectedYear} className="gap-2">
-                                <Zap className="w-4 h-4" /> Generera schema
-                            </Button>
-                        </div>
-                    ) : (
-                        <WeeklyGrid
-                            lessons={entityLessons}
-                            gaps={viewMode === 'class' ? selectedClassGaps.gaps : []}
-                            viewMode={viewMode}
-                            lunchWindow={lunchWindow}
-                        />
-                    )}
-                </div>
-
-                {/* Högerrail: status + preflight */}
-                <div className="space-y-4">
-                    <div className="rounded-xl bg-card overflow-hidden">
-                        <div className="px-3 py-2 border-b border-border">
-                            <h3 className="text-xs font-medium text-muted-foreground">Aktuellt schema</h3>
-                        </div>
-                        {selectedSchedule ? (
-                            <div className="p-3 space-y-3">
-                                <div className="flex items-center gap-2">
-                                    <Badge className={STATUS_BADGE[selectedSchedule.status]?.className || ''}>
-                                        {STATUS_BADGE[selectedSchedule.status]?.label || selectedSchedule.status}
-                                    </Badge>
-                                    {selectedSchedule.solverTimeMs !== null && (
-                                        <span className="text-xs text-muted-foreground tabular-nums">
-                                            {(selectedSchedule.solverTimeMs / 1000).toFixed(1)} s
-                                        </span>
-                                    )}
-                                </div>
-                                <div className="text-sm text-foreground">
-                                    Total klass-håltid:{' '}
-                                    <span className="font-semibold tabular-nums">{totalGapMinutes} min</span>
-                                </div>
-                                {selectedSchedule.status === 'draft' && (
-                                    <Button
-                                        onClick={handleActivate}
-                                        disabled={activating}
-                                        variant="outline"
-                                        className="w-full"
-                                    >
-                                        {activating ? 'Aktiverar…' : 'Använd som aktivt schema'}
-                                    </Button>
-                                )}
-                            </div>
-                        ) : (
-                            <p className="p-3 text-sm text-muted-foreground">Inget schema aktiverat ännu.</p>
-                        )}
-                    </div>
-
-                    <div className="rounded-xl bg-card overflow-hidden">
-                        <div className="px-3 py-2 border-b border-border flex items-center justify-between">
-                            <h3 className="text-xs font-medium text-muted-foreground">Preflight</h3>
-                            {preflightWarnings.length > 0 && (
-                                <span className="text-xs text-muted-foreground">{preflightWarnings.length}</span>
-                            )}
-                        </div>
-                        {preflightWarnings.length === 0 ? (
-                            <p className="p-3 text-sm text-muted-foreground">
-                                Körs vid generering — varningar visas här.
-                            </p>
-                        ) : (
-                            <div className="divide-y divide-border max-h-80 overflow-y-auto">
-                                {[...preflightErrors, ...preflightSoft].map((w, i) => (
-                                    <div key={i} className="p-3 flex gap-2">
-                                        <span className={`mt-1 inline-block w-2 h-2 rounded-full flex-shrink-0 ${
-                                            w.severity === 'error' ? 'bg-destructive' : 'bg-chart-4'
-                                        }`} />
-                                        <p className="text-xs text-foreground leading-relaxed">{w.message}</p>
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </div>
-
-                    {termSchedules.length > 1 && (
-                        <div className="rounded-xl bg-card overflow-hidden">
-                            <div className="px-3 py-2 border-b border-border">
-                                <h3 className="text-xs font-medium text-muted-foreground">Historik</h3>
-                            </div>
-                            <div className="p-1.5 space-y-0.5 max-h-56 overflow-y-auto">
-                                {termSchedules.map(s => (
-                                    <button
-                                        key={s.id}
-                                        onClick={() => loadScheduleDetails(s.id)}
-                                        className={`w-full text-left px-2.5 py-1.5 rounded-lg text-sm transition-colors flex items-center justify-between gap-2 ${
-                                            selectedSchedule?.id === s.id ? 'bg-accent' : 'hover:bg-muted'
-                                        }`}
-                                    >
-                                        <span className="truncate text-foreground">{s.name}</span>
-                                        <Badge className={`${STATUS_BADGE[s.status]?.className || ''} text-[10px] flex-shrink-0`}>
-                                            {STATUS_BADGE[s.status]?.label || s.status}
-                                        </Badge>
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
-                    )}
+                    </section>
                 </div>
             </div>
-
-            {/* ---- Flytande "Visa schema" + helsides-vy ---- */}
-            {selectedSchedule && !scheduleFullscreen && (
-                <Button
-                    onClick={() => setScheduleFullscreen(true)}
-                    className="fixed bottom-4 left-14 z-40 gap-2 shadow-lg"
-                    size="lg"
-                >
-                    <Maximize2 className="w-4 h-4" />
-                    Visa schema
-                </Button>
-            )}
 
             <Sheet open={scheduleFullscreen} onOpenChange={setScheduleFullscreen}>
                 <SheetContent side="bottom" className="data-[side=bottom]:h-[100dvh] max-h-[100dvh] p-0 flex flex-col gap-0">
@@ -803,7 +730,9 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
                         </div>
                     </SheetHeader>
                     <div className="flex-1 min-h-0 overflow-auto">
-                        {selectedSchedule ? (
+                        {loadingLessons ? (
+                            <div className="p-4"><Skeleton className="h-96 w-full" /></div>
+                        ) : selectedSchedule ? (
                             <WeeklyGrid
                                 lessons={entityLessons}
                                 gaps={viewMode === 'class' ? selectedClassGaps.gaps : []}
@@ -818,20 +747,6 @@ export default function ControlRoom({ project, teachers, rooms }: ControlRoomPro
             </Sheet>
 
             {/* ---- Resurs-drawers (Fas 2, ADR-0009) ---- */}
-            <Sheet open={openPanel === 'assistant'} onOpenChange={(open) => !open && setOpenPanel(null)}>
-                <SheetContent side="right" className="w-full sm:max-w-xl flex flex-col">
-                    <SheetHeader>
-                        <SheetTitle>AI-assistent</SheetTitle>
-                        <SheetDescription>
-                            Mata in data via chatt och filer — granska resultatet i kontrollrummet.
-                        </SheetDescription>
-                    </SheetHeader>
-                    <div className="flex-1 min-h-0 px-4 pb-4">
-                        <AssistantPanel projectId={project.id} onDataChanged={handleAssistantDataChanged} />
-                    </div>
-                </SheetContent>
-            </Sheet>
-
             <Sheet open={openPanel === 'teachers'} onOpenChange={(open) => !open && setOpenPanel(null)}>
                 <SheetContent side="right" className="w-full sm:max-w-3xl overflow-y-auto">
                     <SheetHeader>
