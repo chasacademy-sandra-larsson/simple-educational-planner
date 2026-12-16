@@ -7,7 +7,7 @@
 
 import { Router, Response } from 'express';
 import { streamText, tool, convertToModelMessages, isStepCount, type UIMessage } from 'ai';
-import { resolveModel } from '../lib/ai-model';
+import { resolveModelWithFallback } from '../lib/ai-model';
 import { z } from 'zod';
 import multer from 'multer';
 import * as XLSX from 'xlsx';
@@ -411,8 +411,9 @@ router.post('/projects/:projectId/assistant', async (req: AuthRequest, res: Resp
         // preflight vakuös och agenten tror att den är klar (eval-fynd).
         const availableYears = await getAvailableAcademicYears(projectId, req.userId!);
 
+        const { model } = await resolveModelWithFallback(MODEL);
         const result = streamText({
-            model: resolveModel(MODEL),
+            model,
             instructions: `${SYSTEM_PROMPT}\n\nAktuellt projekt: "${project.name}". ` +
                 `Läsår med kurser: ${availableYears.join(', ') || 'inga kurser inlagda än'}. ` +
                 `Använd dessa läsår i run_preflight, set_service_points och generate_schedule.`,
