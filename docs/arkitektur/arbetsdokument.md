@@ -418,6 +418,17 @@ databas eller inkommande trafik: bara Service Bus-anslutningen.
 pipelinemall som API:t — D3) eller Static Web Apps (billigare, men hybrid-stöd
 för Next.js är mindre moget). Lutar åt App Service av D3-skäl. *Sandras beslut.*
 
+### Transparens: parallella leveranskedjor
+Projektet lever också utanför kursen: koden utvecklas mot GitHub, och
+frontend kan driftsättas på Vercel privat. Kursens leveranskedja är
+**Azure Repos → Azure Pipelines → App Service**, och det är den som
+uppfyller Uppgift 2:s krav. Samma repo speglas till båda (git tillåter
+flera remotes med full historik), och CI-definitionerna samsas i repot —
+GitHub Actions läser bara `.github/workflows/`, Azure Pipelines bara
+`azure-pipelines.yml`. Uppgiftens FAQ låser Azure, Azure Repos och Azure
+Pipelines; övriga teknikval är fria, och att samma kodbas har flera
+leveranskedjor är en medveten egenskap, inte en avvikelse.
+
 ### Datalagring
 **Azure Database for PostgreSQL Flexible Server** (Burstable B1ms under
 kursen). Motiverat i Övning 5: relationell grunddata, schemat sparas i en
