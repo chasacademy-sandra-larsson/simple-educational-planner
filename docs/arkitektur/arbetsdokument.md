@@ -371,9 +371,106 @@ Tillägg efter scenariot "måndag i augusti" (30/11):
 ---
 
 ## Utöver övningarna (krävs i rapporten)
-- 3. Hosting, config/secrets, övervakning, skalning/lastbalansering (Azure-tjänster med motivering)
-  - *Parkerade lösningsidéer från Övning 2:* observability-verktyg för övervakning och larm (Grafana nämnt; i Azure ligger Application Insights och Azure Monitor närmast till hands)
+- 3. Hosting, config/secrets, övervakning, skalning/lastbalansering → **utkast nedan (17/12)**
 - 4. Skalbarhet, prestanda, robusthet (belastningstoppar när scheman publiceras/terminsstart, caching, externa beroenden)
 - 5. Säkerhet (autentisering, roller schemaläggare/lärare/elev, elevers personuppgifter och GDPR, secrets, Least Privilege)
   - *Parkerade lösningsidéer från Övning 2:* auktorisering i backend (varje anrop kontrollerar att projektet tillhör användarens skola), skyddade routes, validering och sanering av indata i API:t
 - 7. Best practices och hur arkitekturen kan växa
+
+## Rapportdel 3 – Teknik och Azure-tjänster (utkast 17/12, Claude — Sandra granskar)
+
+Besluten om datalagring (Övning 5) och kommunikation (Övning 6, ADR 0011/0012)
+är redan tagna. Det här avsnittet samlar dem och fyller på med hosting,
+config/secrets, övervakning och skalning. Två val är **inte** tagna än och
+markeras ⚠️.
+
+### Översikt
+| Behov | Azure-tjänst | Från |
+|---|---|---|
+| Hosting API | App Service (Linux, Node 22), ≥ 2 instanser | Övning 4 |
+| Hosting solver | Container Apps (egen container, Python + OR-Tools) | Övning 4 |
+| Hosting frontend | ⚠️ App Service eller Static Web Apps — beslut kvar | Övning 4 |
+| Datalagring | Azure Database for PostgreSQL Flexible Server | Övning 5 |
+| Kommunikation | HTTPS/REST synkront + Service Bus (jobb- och resultatkö) | Övning 6, ADR 0012 |
+| Config/secrets | App Settings + Key Vault med Managed Identity | nytt (del 3) |
+| Övervakning | Application Insights + Azure Monitor-larm | nytt (del 3) |
+| Skalning | Scale out API (inbyggd lastbalansering), KEDA för solvern | nytt (del 3) |
+
+### Hosting
+**API: App Service (Linux, Node 22).** Hanterad plattform: TLS, health checks,
+inbyggd lastbalansering vid scale out — inget eget att drifta (D3, en
+utvecklare). B1 räcker för manuell scale out till 2 instanser; autoscale kräver
+S1 (→ skalning nedan).
+*App Service förstärker ADR 0011:* Node-runtimen kan inte köra Python-solvern
+(idag `spawn('python3')` på samma maskin), så utbrytningen är inte bara
+motiverad av K1/K5 utan en förutsättning för den här hostingmodellen. Sömmen i
+`server/src/solver/index.ts` (Övning 3, steg 3) byts från spawn till kö.
+
+**Solver: Container Apps.** Solvern behöver en egen miljö (Python + ortools) —
+en container beskriver den exakt. Container Apps skalar på kölängd via KEDA
+(Service Bus-scaler): 0 instanser utanför säsong (lasten är säsongsbunden,
+Övning 3), fler under toppen. CP-SAT använder flera kärnor per körning, så
+hellre fler instanser med var sitt jobb än stora instanser (skala ut, inte upp
+— Övning 3, steg 3). Solvern är tillståndslös (Övning 5) och behöver varken
+databas eller inkommande trafik: bara Service Bus-anslutningen.
+
+**Frontend: ⚠️ beslut kvar.** Next.js med App Router kräver en Node-server
+(SSR), så alternativen är ett eget App Service (samma driftsmodell och
+pipelinemall som API:t — D3) eller Static Web Apps (billigare, men hybrid-stöd
+för Next.js är mindre moget). Lutar åt App Service av D3-skäl. *Sandras beslut.*
+
+### Datalagring
+**Azure Database for PostgreSQL Flexible Server** (Burstable B1ms under
+kursen). Motiverat i Övning 5: relationell grunddata, schemat sparas i en
+transaktion (ACID, K5), jobbstatus måste gå att slå upp efter omladdning.
+Hanterad tjänst ger backup och patchning utan drift (D3). Ingen Blob Storage
+behövs: uppladdade filer lever bara i minnet under anropet (GDPR → del 5).
+
+### Kommunikation
+Från Övning 6: synkront HTTPS/REST där användaren väntar på svaret
+(frontend → API, API → Skolverket med 5 s timeout + dygnscache,
+API → AI-tjänst), asynkront via **Service Bus** där körningen är lång och
+resultatet inte får försvinna (API ↔ solver, jobb- + resultatkö, ADR 0012).
+Peek-lock ger automatisk omkörning (K5), dead-letter queue fångar poison
+messages (Övning 3, B-a-omprövningen). ⚠️ SKU: Basic räcker så länge vi bara
+använder köer (topics kräver Standard) — kontrolleras vid provisionering.
+
+### Config och secrets
+Konfiguration som inte är hemlig (portar, URL:er) ligger som **App Settings**.
+Hemligheter (`DATABASE_URL`, `JWT_SECRET`, AI-nyckeln, Service Bus-anslutning)
+ligger i **Key Vault**, och apparna läser dem med **Managed Identity** via Key
+Vault references — ingen nyckel i kod, repo eller pipeline (Least Privilege →
+del 5). Lokalt används `.env` som aldrig checkas in (så fungerar det redan
+idag). Nästa steg i samma riktning: Entra-autentisering mot PostgreSQL och
+Service Bus i stället för anslutningssträngar, så att även de hemligheterna
+försvinner — tas som förbättring i del 5/Uppgift 2.
+
+### Övervakning
+**Application Insights** (`@azure/monitor-opentelemetry`) i API och solver,
+samma resurs: requests, svarstider, fel, beroendeanrop (PostgreSQL, Skolverket,
+AI-tjänsten, Service Bus). Ett anrop följs genom API → kö → solver med
+**korrelations-id** i loggarna (kostnaden som identifierades i Övning 3,
+steg 5 — nu är det en del av lösningen). Larm i **Azure Monitor**, direkt ur
+signaltabellen i Övning 3 och felhanteringen i Övning 6:
+| Larm | Gräns | Varför |
+|---|---|---|
+| CPU på API-instans | > 80 % i 5 min | Varningssignalen från Övning 3 — slår innan användarna märker något |
+| Serverns svarstid | p95/TTFB över ~0,8 s | Skadesignalen från Övning 3 (Core Web Vitals-gränsen) |
+| Meddelanden i jobb-kön | > 10 i > 5 min | Solvern hinner inte med eller är nere (Övning 6) — utvecklaren ska veta före kunderna |
+| Dead-letter queue | ≥ 1 meddelande | Poison message: ett jobb som kraschar solvern varje gång, användaren ska informeras |
+
+### Skalning och lastbalansering
+**API: scale out till ≥ 2 instanser.** App Service lastbalanserar inbyggt
+(round-robin) — kravet är att API:t är **tillståndslöst**, och det är det:
+sessioner ligger i JWT, chatthistoriken i PostgreSQL (inte i processminnet),
+inga sticky sessions behövs. Skolverket-cachen är per instans, vilket bara
+betyder en extra cache-miss per instans (~130 ms kallt, Övning 6) —
+acceptabelt; delad cache (Redis) är en framtida förbättring → del 4.
+Manuell scale out på B1 under kursen; autoscale på CPU kräver S1 och är rätt
+nivå i drift, eftersom lasten är säsongsbunden med förvarning (vårtoppen före
+augustitoppen, Övning 3).
+**Solver: KEDA-skalning på kölängd** (0–N instanser). Jobben är oberoende
+(Övning 3), så fler instanser ger linjär genomströmning under toppen och noll
+kostnad utanför säsong.
+**PostgreSQL** skalas vertikalt vid behov; en enda databas är en single point
+of failure (Övning 6, fråga 3) — resonemanget om det hör till del 4.
