@@ -373,9 +373,8 @@ Tillägg efter scenariot "måndag i augusti" (30/11):
 ## Utöver övningarna (krävs i rapporten)
 - 3. Hosting, config/secrets, övervakning, skalning/lastbalansering → **utkast nedan (17/12)**
 - 4. Skalbarhet, prestanda, robusthet → **utkast nedan (17/12)**
-- 5. Säkerhet (autentisering, roller schemaläggare/lärare/elev, elevers personuppgifter och GDPR, secrets, Least Privilege)
-  - *Parkerade lösningsidéer från Övning 2:* auktorisering i backend (varje anrop kontrollerar att projektet tillhör användarens skola), skyddade routes, validering och sanering av indata i API:t
-- 7. Best practices och hur arkitekturen kan växa
+- 5. Säkerhet → **utkast nedan (17/12)**
+- 7. Best practices och hur arkitekturen kan växa → **utkast nedan (17/12)**
 
 ## Rapportdel 3 – Teknik och Azure-tjänster (utkast 17/12, Claude — Sandra granskar)
 
@@ -534,3 +533,125 @@ CPU-larm vid 80 % i 5 min (slår före användarna märker något), kölängdsla
 när solvern inte hinner med. Lasttest före augusti (k6/autocannon i Uppgift 2)
 mot 2 instanser ger baslinjen. Skulle API:t ändå bli trångt är nästa steg
 redan beslutat och billigt: fler instanser i samma plan — inte en omskrivning.
+
+## Rapportdel 5 – Säkerhet (utkast 17/12, Claude — Sandra granskar)
+
+### Autentisering och auktorisering
+- **Autentisering**: e-post + lösenord, hashat med bcrypt (cost 10) — aldrig
+  lösenord i klartext i databasen (`server/src/routes/auth.ts`). Inloggning
+  ger en **JWT** som skickas som Bearer-token; middleware verifierar signaturen
+  och sätter användarens id på anropet (`server/src/middleware/auth.ts`).
+  Ingen serversession behövs — en förutsättning för skalningen i del 4.
+- **Auktorisering**: ägarskapskontroll på varje skyddad route — ett projekt
+  nås bara av sin ägare (parkerad idé från Övning 2, i dag implementerad som
+  mönster i alla routes). Skolverket-proxyn är den enda oautentiserade ytan,
+  ett medvetet val: datan är offentlig och proxyn finns bara för CORS.
+- **Roller**: i v1 finns en roll — schemaläggaren. Lärare och elever är
+  *brukare* via Skola24 (System Context, Övning 4) och har inga konton. En
+  rollmodell (rektor läser, schemaläggare skriver) är ett v2-behov och ritas
+  in i System Context först när den finns — inga döda rättigheter i förväg.
+
+### Personuppgifter och GDPR
+- Systemet hanterar **lärares** namn och tjänstgöring. **Elevdata finns inte**:
+  klasser är grupper (TE26A), inga elevnamn eller personnummer — den största
+  GDPR-risken i skolsystem är bortvald på datamodellnivå.
+- **Uppladdade filer** (personallistor) lever bara i minnet under anropet
+  (`multer.memoryStorage()`, Övning 5) och skrivs aldrig till disk.
+- **Öppen punkt (ADR-kandidat D5, från Övning 4):** lärarnamn i filer och
+  chatt skickas i dag oanonymiserade till LLM-leverantören. Alternativ:
+  anonymisera före anropet, eller kräva DPA och EU-lagring hos leverantören.
+  Modellvalet är redan konfigstyr­t, så ett leverantörsbyte av GDPR-skäl är
+  en konfigrad — men beslutet om anonymisering är inte taget.
+
+### Secrets
+- **Lokalt**: `.env`, aldrig i repot. **I Azure**: Key Vault, och apparna
+  läser med **Managed Identity** (rollen *Key Vault Secrets User* — läsa
+  hemligheter, inget mer). Inga nycklar i kod, repo, pipeline eller
+  app-inställningar i klartext (del 3).
+- Pipelinens koppling till Azure görs med **workload identity federation**:
+  ingen service principal-nyckel som kan läcka, och anslutningen är begränsad
+  till resursgruppen. (→ underlag för VG-analysen av CI/CD-säkerhet.)
+
+### Kommunikation
+- All trafik i Azure går över **HTTPS** (App Service terminerar TLS).
+  **Åtgärd hittad vid hello-testet (17/12):** webappen skapas med
+  `httpsOnly: false` som standard — ska sättas till `true` (+ minsta
+  TLS-version) vid riktiga driftsättningen, annars svarar den även på http.
+- **CORS** är en allowlist (`ALLOWED_ORIGINS`), inte `*`.
+- Solvern tar inga inkommande anrop alls (del 3): dess enda yta är
+  Service Bus-anslutningen. API ↔ solver har därmed ingen öppen port.
+
+### Åtkomst till Azure-resurser — Least Privilege i praktiken
+| Vem | Har | Har INTE |
+|---|---|---|
+| Sandras konto | Contributor + RBAC Admin på **resursgruppen** | Något alls på prenumerationen (det stoppade t.o.m. DevOps-org-skapandet — Least Privilege är på riktigt i den här miljön) |
+| API:ts Managed Identity | Key Vault Secrets User, Service Bus-sändare/-mottagare | Åtkomst till andra resurser |
+| Solverns identitet | Service Bus-mottagare (jobb) + -sändare (resultat) | **Ingen databasåtkomst** — resultatet går via API:t som äger datan (Övning 4: dataägande styr, API:t skriver) |
+| Pipelinens service connection | Begränsad till resursgruppen, federerad identitet | Prenumerationsbred åtkomst, lagrade nycklar |
+
+### Agentsäkerhet — casets egen yta
+AI-intaget är en attackyta som klassiska skolsystem saknar, och den är
+hanterad i flera lager (ADR 0010, 0013, 0014):
+- **Begränsad verktygsyta**: modellen kan bara skriva via typvaliderade
+  verktyg som går genom samma valideringsvägar som UI:t — den kan inte köra
+  kod, läsa filer eller nå databasen fritt (ADR 0014 förkastade code
+  agents-paradigmet av just det skälet).
+- **Prompt injection**: uppladdade filer är opålitlig indata som går till
+  modellen. En instruktion gömd i en personallista kan i värsta fall få
+  modellen att anropa fel verktyg — men aldrig något utanför verktygsytan,
+  och varje skrivning loggas.
+- **Proveniens**: varje skrivverktyg kräver en källhänvisning och loggas i
+  `agent_writes` (ADR 0013) — "varifrån kom 480 poäng på Karin?" har ett svar.
+- **Deterministisk domare**: om intaget är komplett avgörs av preflight
+  (ren kod), aldrig av modellens egen bedömning.
+- **Mätbarhet**: eval-sviten mäter fabrikation mot facit och körs som
+  regressionsvakt vid prompt- och verktygsändringar (fångade en riktig
+  regression 16/12).
+
+### Indata och injektioner
+All databasåtkomst går genom Drizzle ORM med parametriserade frågor — ingen
+SQL-sammanslagning av användarindata. API:t validerar ägarskap före varje
+operation; agentens verktygsanrop valideras dessutom mot scheman (typ, format,
+obligatoriska fält) innan de når databasen.
+
+## Rapportdel 7 – Best practices och långsiktiga behov (utkast 17/12, Claude — Sandra granskar)
+
+### Principer som arkitekturen följer
+Strukturerat mot Azure Well-Architected Frameworks fem pelare, med casets
+konkreta uttryck för varje:
+
+| Pelare | Så syns den här |
+|---|---|
+| **Tillförlitlighet** | Kö-baserad kommunikation där arbete inte får försvinna (ADR 0012); peek-lock ger automatisk omkörning utan egen kod; stale-while-error mot Skolverket; LLM-fallback till reservmodell; deterministisk preflight stoppar omöjliga körningar innan de startar |
+| **Säkerhet** | Least Privilege på varje nivå (del 5); dataägande — bara API:t rör databasen; ingen elevdata i systemet; agentens skrivningar går genom validerade vägar och loggas med källa |
+| **Kostnadsoptimering** | Säsongsprofilen utnyttjas: solvern skalar till noll utanför säsong; minsta SKU:er med dokumenterade uppgraderingsvillkor; D3 (en utvecklare, låg budget) är en uttalad drivkraft som vägt i varje beslut |
+| **Driftsäkerhet (Operational Excellence)** | Larm med gränsvärden beslutade i förväg (del 3-tabellen, direkt ur Övning 3:s signaler); korrelations-id genom API → kö → solver; eval-sviten som regressionsvakt för agenten; IaC-ambition i Uppgift 2 (resurser skapas skriptat, inte klickade) |
+| **Prestanda** | Skala ut, inte upp; tillståndslöst API verifierat i kod; dyra beräkningar görs en gång och läses billigt (schemat i PostgreSQL); cache där data är stabil (Skolverket) |
+
+Två arbetsprinciper utanför ramverket som burit projektet:
+- **Beslut dokumenteras när de fattas** (ADR 0001–0014): varje större val har
+  problem, alternativ, motivering och omprövningsvillkor. En ny utvecklare
+  (eller examinator) kan läsa *varför*, inte bara *vad*.
+- **Sömmar i stället för förtida generalisering** (Övning 3): den dyra
+  flexibiliteten byggs som en tydlig söm i koden (solver-anropet), inte som
+  spekulativ abstraktion. Utbrytningen till kö byter en funktions insida.
+
+### Hur arkitekturen växer — med beslutsregler, inte gissningar
+Varje tillväxtsteg har ett i förväg dokumenterat villkor som utlöser det:
+
+| Nästa steg | Utlöses av | Grund |
+|---|---|---|
+| Autoscale (S1) i stället för manuell scale out | Vårtoppen visar CPU-larm trots 2 instanser | Övning 3:s signaltabell |
+| Delad cache (Redis) | Många instanser, eller cache som kräver samstämmighet | del 4 |
+| Zonredundant PostgreSQL | Driftskrav som motiverar kostnaden (betalande skolor med SLA) | del 4, accepterad SPOF |
+| Fler tjänster (mikrotjänster) | En del av systemet behöver egen skalning/livscykel — som solvern redan fick | Övning 3-mönstret återanvänds |
+| Eventdriven arkitektur | Fler konsumenter av samma händelser (notiser, export, statistik) | Service Bus finns redan — topics i stället för köer är steget |
+| Agentramverk (LangGraph) | Långlivade autonoma flerstegsflöden | ADR 0014:s omprövningsvillkor |
+| Rollmodell + lärar-/elevvyer | Skolor efterfrågar det; då blir brukarna personer i System Context | Övning 4, del 5 |
+| Skola24-export | Byggs mot API:t, aldrig mot tabellerna — kontraktet skyddar | Övning 5 |
+
+Poängen med tabellen: systemet är **en modulär monolit med en utbruten
+beräkningstjänst** i dag, och det är rätt storlek för en utvecklare och noll
+betalande kunder. Men varje framtida steg är redan skissat, prissatt och
+försett med sin utlösande signal — tillväxt är en serie små, reversibla beslut
+i stället för en stor omskrivning.
