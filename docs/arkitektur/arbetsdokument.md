@@ -372,7 +372,7 @@ Tillägg efter scenariot "måndag i augusti" (30/11):
 
 ## Utöver övningarna (krävs i rapporten)
 - 3. Hosting, config/secrets, övervakning, skalning/lastbalansering → **utkast nedan (17/12)**
-- 4. Skalbarhet, prestanda, robusthet (belastningstoppar när scheman publiceras/terminsstart, caching, externa beroenden)
+- 4. Skalbarhet, prestanda, robusthet → **utkast nedan (17/12)**
 - 5. Säkerhet (autentisering, roller schemaläggare/lärare/elev, elevers personuppgifter och GDPR, secrets, Least Privilege)
   - *Parkerade lösningsidéer från Övning 2:* auktorisering i backend (varje anrop kontrollerar att projektet tillhör användarens skola), skyddade routes, validering och sanering av indata i API:t
 - 7. Best practices och hur arkitekturen kan växa
@@ -474,3 +474,63 @@ augustitoppen, Övning 3).
 kostnad utanför säsong.
 **PostgreSQL** skalas vertikalt vid behov; en enda databas är en single point
 of failure (Övning 6, fråga 3) — resonemanget om det hör till del 4.
+
+## Rapportdel 4 – Skalbarhet, prestanda och robusthet (utkast 17/12, Claude — Sandra granskar)
+
+Lastprofilen styr allt i det här avsnittet: den är **säsongsbunden med
+förvarning** (Övning 3) — toppen i augusti när alla skolor schemalägger,
+en mindre topp i maj, nästan ingenting däremellan. Vårtoppen fungerar som
+generalrepetition inför augustitoppen.
+
+### Vad skalas, och åt vilket håll?
+| Del | Skalning | Varför |
+|---|---|---|
+| API | **Horisontellt** (scale out, ≥ 2 instanser) | Instanser kan läggas till mitt under toppen utan att röra det som kör; att skala upp startar om maskinen och avbryter pågående arbete (Övning 3). Lastbalanseringen är inbyggd i App Service |
+| Solver | **Horisontellt, 0–N** (KEDA på kölängd) | Jobben är oberoende, så genomströmningen växer linjärt med antalet instanser. Noll instanser utanför säsong = noll kostnad |
+| PostgreSQL | **Vertikalt** vid behov | En relationell databas skalas enklast uppåt; läsvolymen är låg (en skola läser sitt schema, inte tusentals elever — brukarna läser via Skola24 i v1) |
+
+**Förutsättningen för horisontell skalning är att API:t är tillståndslöst**,
+och det är verifierat i kod: sessioner ligger i JWT (ingen server-session),
+chatthistoriken i PostgreSQL (`assistant_chats`, inte processminne),
+genereringsjobbens status i PostgreSQL (`generation_jobs`, Övning 5). Vilken
+instans som helst kan ta vilket anrop som helst — inga sticky sessions.
+
+### Lastbalansering
+App Service-planens inbyggda lastbalanserare fördelar anropen (round-robin)
+över instanserna; med en **health check-path** (`/health`) tas en sjuk instans
+ur rotation automatiskt. Det räcker för v1 — en separat lastbalanserare
+(Application Gateway/Front Door) vore en komponent till att drifta utan
+motsvarande vinst (D3).
+
+### Caching
+- **Skolverkets API är redan cachat** (implementerat 12/12, Övning 6):
+  dygnscache i minnet, 5 s timeout, *stale-while-error*. Uppmätt: kallt anrop
+  ~130 ms, cachat ~1 ms. Programstrukturer ändras någon gång per år, så ett
+  dygns TTL är konservativt.
+- **Cachen är per instans.** Vid 2 instanser betyder det som mest en extra
+  cache-miss per instans och dygn — inte värt en delad cache (Redis) i dag.
+  Beslutsregeln: delad cache blir motiverad först när instanserna är många
+  eller cachen används för data som måste vara samstämmig mellan instanser.
+- **Schemat genereras, inte beräknas per läsning**: färdiga scheman ligger i
+  PostgreSQL och läses med en enkel fråga. Det är systemets viktigaste
+  "cache" — den dyra beräkningen (CP-SAT, upp till 300 s) görs en gång och
+  resultatet återanvänds.
+
+### Robusthet — när beroenden är sega eller nere
+Kursens krav är formulerat för en betaltjänst; casets motsvarigheter är
+Skolverkets API, AI-tjänsten och den egna solvern.
+
+| Beroende nere/segt | Vad händer | Status |
+|---|---|---|
+| **Skolverkets API** | Timeout 5 s → svar ur cachen även om det är utgånget (*stale-while-error*, markeras med header). Kurser från förra veckan är bättre än ingenting. Utan cache och timeout: spinner i ~4 min och risk för kaskadfel när anropen binder API:ts resurser | ✅ Implementerat (12/12) |
+| **AI-tjänsten (LLM)** | Tvåstegsskydd: modellupplösaren provar primärmodellen med ett 1-token-anrop och faller tillbaka på en billigare reservmodell hos en annan vendor (provas om efter 10 min). Är hela leverantören nere får schemaläggaren ett tydligt besked — och **intaget är aldrig blockerat**: samma grunddata kan alltid matas in för hand i tabellerna. AI:n är ett bekvämlighetslager, inte en kritisk väg | ✅ Fallback implementerad (16/12); timeout per anrop → åtgärd |
+| **Solvern** | Jobbet ligger kvar i jobb-kön (`queued`) tills solvern är uppe igen — inget försvinner (Övning 6: "solvern nere i 20 min"). Kraschar solvern mitt i en körning släpper peek-lock-låset och jobbet körs om automatiskt (ADR 0012). Ett jobb som kraschar solvern varje gång hamnar i dead-letter-kön i stället för att snurra för evigt | ✅ Designat (ADR 0012); byggs i Uppgift 2 |
+| **API:t** (t.ex. driftsättning) när solvern blir klar | Resultatet ligger kvar på resultat-kön tills API:t hämtar det — fem minuters räknande går aldrig förlorat (ADR 0012, svarskön) | ✅ Designat; byggs i Uppgift 2 |
+| **PostgreSQL** | **Single point of failure** (Övning 6): utan databas fungerar ingenting. Medveten acceptans i v1: hanterad tjänst med automatisk backup, och zonredundant HA finns som tillval när driftskraven motiverar kostnaden. Säsongsprofilen gör risken hanterbar — ett avbrott i oktober är inget avbrott alls | ⚠️ Accepterad risk, dokumenterad |
+
+### Prestanda under toppen — hur vet vi att det håller?
+Siffrorna från Övning 3 blir driftens gränsvärden: TTFB/p95 under ~0,8 s,
+CPU-larm vid 80 % i 5 min (slår före användarna märker något), kölängdslarm
+när solvern inte hinner med. Lasttest före augusti (k6/autocannon i Uppgift 2)
+mot 2 instanser ger baslinjen. Skulle API:t ändå bli trångt är nästa steg
+redan beslutat och billigt: fler instanser i samma plan — inte en omskrivning.
