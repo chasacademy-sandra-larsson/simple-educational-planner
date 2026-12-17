@@ -380,15 +380,14 @@ Tillägg efter scenariot "måndag i augusti" (30/11):
 
 Besluten om datalagring (Övning 5) och kommunikation (Övning 6, ADR 0011/0012)
 är redan tagna. Det här avsnittet samlar dem och fyller på med hosting,
-config/secrets, övervakning och skalning. Två val är **inte** tagna än och
-markeras ⚠️.
+config/secrets, övervakning och skalning.
 
 ### Översikt
 | Behov | Azure-tjänst | Från |
 |---|---|---|
 | Hosting API | App Service (Linux, Node 22), ≥ 2 instanser | Övning 4 |
 | Hosting solver | Container Apps (egen container, Python + OR-Tools) | Övning 4 |
-| Hosting frontend | ⚠️ App Service eller Static Web Apps — beslut kvar | Övning 4 |
+| Hosting frontend | App Service (beslutat 17/12) | Övning 4, del 3 |
 | Datalagring | Azure Database for PostgreSQL Flexible Server | Övning 5 |
 | Kommunikation | HTTPS/REST synkront + Service Bus (jobb- och resultatkö) | Övning 6, ADR 0012 |
 | Config/secrets | App Settings + Key Vault med Managed Identity | nytt (del 3) |
@@ -413,10 +412,11 @@ hellre fler instanser med var sitt jobb än stora instanser (skala ut, inte upp
 — Övning 3, steg 3). Solvern är tillståndslös (Övning 5) och behöver varken
 databas eller inkommande trafik: bara Service Bus-anslutningen.
 
-**Frontend: ⚠️ beslut kvar.** Next.js med App Router kräver en Node-server
-(SSR), så alternativen är ett eget App Service (samma driftsmodell och
-pipelinemall som API:t — D3) eller Static Web Apps (billigare, men hybrid-stöd
-för Next.js är mindre moget). Lutar åt App Service av D3-skäl. *Sandras beslut.*
+**Frontend: App Service (beslutat 17/12).** Next.js med App Router kräver en
+Node-server (SSR). Static Web Apps är billigare men har mindre moget stöd för
+Next.js hybrid-läge, och framför allt skulle det införa en andra driftsmodell.
+App Service ger samma modell och pipelinemall som API:t — D3-argumentet (en
+utvecklare: färre olikheter att förvalta) avgör.
 
 ### Transparens: parallella leveranskedjor
 Projektet lever också utanför kursen: koden utvecklas mot GitHub, och
@@ -442,8 +442,9 @@ Från Övning 6: synkront HTTPS/REST där användaren väntar på svaret
 API → AI-tjänst), asynkront via **Service Bus** där körningen är lång och
 resultatet inte får försvinna (API ↔ solver, jobb- + resultatkö, ADR 0012).
 Peek-lock ger automatisk omkörning (K5), dead-letter queue fångar poison
-messages (Övning 3, B-a-omprövningen). ⚠️ SKU: Basic räcker så länge vi bara
-använder köer (topics kräver Standard) — kontrolleras vid provisionering.
+messages (Övning 3, B-a-omprövningen). SKU: Basic, eftersom lösningen bara
+använder köer (topics kräver Standard) — verifieras vid provisioneringen i
+Uppgift 2.
 
 ### Config och secrets
 Konfiguration som inte är hemlig (portar, URL:er) ligger som **App Settings**.
