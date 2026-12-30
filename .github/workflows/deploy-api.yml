@@ -1,0 +1,36 @@
+name: Deploy API till Azure
+
+on:
+  push:
+    branches: [main]
+    paths: ["server/**"] # kör bara när API-koden ändras
+  workflow_dispatch: # plus en manuell "Kör nu"-knapp
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22 # samma som App Service (NODE:22-lts)
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Installera och bygg
+        working-directory: server
+        run: |
+          npm ci
+          npm run build
+
+      - name: Rensa bort dev-beroenden
+        working-directory: server
+        run: npm prune --omit=dev
+
+      - name: Deploya till App Service
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: schemaplan-sandra
+          publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+          package: server
